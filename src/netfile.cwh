@@ -1,0 +1,31 @@
+/*
+ * netfile.cwh - versioned binary network file.
+ *
+ * Author:  Copilot App
+ * Date:    2026-12-11
+ * Related: netfile.cwo, bytebuf.cwh, net.cwh, docs/network-file.md.
+ *
+ * Saves and loads a Net exactly: seed, Spec, input/output cells, per-cell
+ * kind and threshold, per-edge source, target, weight, plasticity and used
+ * flag. Big-endian, with a magic number, a version, and a trailing
+ * checksum. A file that is truncated, has the wrong magic or version, or
+ * has a bad checksum or out-of-range index throws ParseException.
+ *
+ * Change list:
+ *   2026-12-11 Copilot App: first version.
+ */
+#ifndef CWONN_NETFILE_CWH
+#define CWONN_NETFILE_CWH
+#include <cwo/str.cwh>
+#include "bytebuf.cwh"
+#include "net.cwh"
+
+const int NETFILE_VERSION = 1;
+
+namespace netfile {
+    ByteBuf pack(Net net);
+    Net unpack(ByteBuf buf);
+    void save(Net net, String path);
+    Net load(String path);
+}
+#endif

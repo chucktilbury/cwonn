@@ -1,0 +1,83 @@
+/*
+ * bytebuf.cwo - implementation of bytebuf.cwh.
+ *
+ * Author:  Copilot App
+ * Date:    2026-12-11
+ * Related: bytebuf.cwh.
+ *
+ * Change list:
+ *   2026-12-11 Copilot App: first version.
+ */
+#include "bytebuf.cwh"
+
+ByteBuf::ByteBuf(int capacity) {
+    this.data = new char[capacity < 16 ? 16 : capacity];
+}
+
+void ByteBuf::put_u8(int v) {
+    if (this.len == this.data.length) {
+        char[] bigger = new char[this.len * 2];
+        for (int i = 0; i < this.len; i = i + 1) {
+            bigger[i] = this.data[i];
+        }
+        this.data = bigger;
+    }
+    this.data[this.len] = (char)(v & 255);
+    this.len = this.len + 1;
+}
+
+void ByteBuf::put_i8(int v) {
+    this.put_u8(v);
+}
+
+void ByteBuf::put_i16(int v) {
+    this.put_u8((v >> 8) & 255);
+    this.put_u8(v & 255);
+}
+
+void ByteBuf::put_i32(int v) {
+    this.put_u8((v >> 24) & 255);
+    this.put_u8((v >> 16) & 255);
+    this.put_u8((v >> 8) & 255);
+    this.put_u8(v & 255);
+}
+
+int ByteBuf::get_u8() {
+    if (this.pos >= this.len) {
+        throw new ParseException("network file: unexpected end of data");
+    }
+    int v = (int)this.data[this.pos] & 255;
+    this.pos = this.pos + 1;
+    return v;
+}
+
+int ByteBuf::get_i8() {
+    int v = this.get_u8();
+    return v >= 128 ? v - 256 : v;
+}
+
+int ByteBuf::get_i16() {
+    int v = (this.get_u8() << 8) | this.get_u8();
+    return v >= 32768 ? v - 65536 : v;
+}
+
+// Assembled in uint32 and narrowed, since the top byte can set bit 31.
+int ByteBuf::get_i32() {
+    uint32 v = (uint32)this.get_u8();
+    v = (v << 8) | (uint32)this.get_u8();
+    v = (v << 8) | (uint32)this.get_u8();
+    v = (v << 8) | (uint32)this.get_u8();
+    return (int)v;
+}
+
+int ByteBuf::remaining() {
+    return this.len - this.pos;
+}
+
+uint32 ByteBuf::checksum(int n) {
+    uint32 h = 2166136261;
+    for (int i = 0; i < n; i = i + 1) {
+        h = (h ^ (uint32)((int)this.data[i] & 255)) * 16777619;
+    }
+    return h;
+}

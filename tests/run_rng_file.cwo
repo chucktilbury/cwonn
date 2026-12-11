@@ -1,0 +1,125 @@
+// PRNG determinism, seed reproducibility, exact network file round trip.
+#include <cwo/io.cwh>
+#include <cwo/file.cwh>
+#include "check.cwh"
+#include "rng.cwh"
+#include "topo.cwh"
+#include "netfile.cwh"
+
+bool same_bytes(ByteBuf a, ByteBuf b) {
+    if (a.len != b.len) {
+        return false;
+    }
+    for (int i = 0; i < a.len; i = i + 1) {
+        if (a.data[i] != b.data[i]) {
+            return false;
+        }
+    }
+    return true;
+}
+
+// Give a net varied weights, plasticity and thresholds, including limits.
+void scramble(Net net) {
+    Rng rng = new Rng(99);
+    for (int e = 0; e < net.nEdges; e = e + 1) {
+        net.w[e] = (int8)rng.range(-127, 127);
+        net.plast[e] = (uint8)rng.range(0, 15);
+        net.used[e] = (uint8)rng.range(0, 1);
+    }
+    net.w[0] = (int8)127;
+    net.w[1] = (int8)-127;
+    net.thr[0] = (int16)-32768;
+    net.thr[1] = (int16)32767;
+}
+
+void round_trip(String name, Net net) {
+    ByteBuf b = netfile::pack(net);
+    Net back = netfile::unpack(b);
+    String d = net.diff(back);
+    chk::is_true(f"{name} unpack equal ({d})", d.length() == 0);
+    chk::is_true(f"{name} repack identical", same_bytes(b, netfile::pack(back)));
+    String path = f"/tmp/cwonn_test_{name}.enn";
+    netfile::save(net, path);
+    Net disk = netfile::load(path);
+    d = net.diff(disk);
+    chk::is_true(f"{name} file equal ({d})", d.length() == 0);
+    file::remove(path);
+}
+
+int main(String[] args) {
+    // xorshift32 reference values for seed 2463534242 (Marsaglia).
+    Rng r = new Rng(2463534242);
+    chk::int_eq("rng first", (int)r.next(), 723471715);
+    Rng z = new Rng(0);
+    chk::is_true("rng zero seed works", z.next() != 0);
+    Rng a = new Rng(5);
+    Rng b = new Rng(5);
+    bool same = true;
+    for (int i = 0; i < 1000; i = i + 1) {
+        if (a.next() != b.next()) {
+            same = false;
+        }
+    }
+    chk::is_true("rng same seed same stream", same);
+    int lo = 100;
+    int hi = -100;
+    for (int i = 0; i < 2000; i = i + 1) {
+        int v = a.range(-4, 4);
+        lo = v < lo ? v : lo;
+        hi = v > hi ? v : hi;
+    }
+    chk::int_eq("rng range low", lo, -4);
+    chk::int_eq("rng range high", hi, 4);
+
+    // Same seed gives the same network; another seed does not.
+    Net n1 = topo::build(new Spec(), 1234);
+    Net n2 = topo::build(new Spec(), 1234);
+    Net n3 = topo::build(new Spec(), 1235);
+    chk::is_true("same seed equal", n1.diff(n2).length() == 0);
+    chk::is_true("other seed differs", n3.diff(n1).length() > 0);
+    Spec ts = new Spec();
+    ts.topoKind = TOPO_TAPERED;
+    ts.shortcuts = 10;
+    chk::is_true("tapered same seed equal",
+        topo::build(ts, 8).diff(topo::build(ts, 8)).length() == 0);
+
+    // Round trips are exact, including scrambled values at their limits.
+    scramble(n1);
+    round_trip("flat", n1);
+    Net tp = topo::build(ts, 8);
+    scramble(tp);
+    round_trip("tapered", tp);
+    Spec hs = new Spec();
+    hs.hex = 1;
+    hs.radius = 2;
+    hs.shortcuts = 5;
+    round_trip("hex", topo::build(hs, 3));
+
+    // Corrupt files are rejected.
+    ByteBuf good = netfile::pack(n2);
+    int caught = 0;
+    try {
+        good.data[40] = (char)((int)good.data[40] ^ 1);
+        netfile::unpack(good);
+    } catch (ParseException e) {
+        caught = caught + 1;
+    }
+    chk::int_eq("checksum catches flip", caught, 1);
+    ByteBuf cut = netfile::pack(n2);
+    cut.len = cut.len - 10;
+    try {
+        netfile::unpack(cut);
+    } catch (ParseException e) {
+        caught = caught + 1;
+    }
+    chk::int_eq("truncation caught", caught, 2);
+    ByteBuf bad = netfile::pack(n2);
+    bad.data[0] = (char)88;
+    try {
+        netfile::unpack(bad);
+    } catch (ParseException e) {
+        caught = caught + 1;
+    }
+    chk::int_eq("bad magic caught", caught, 3);
+    return chk::finish();
+}

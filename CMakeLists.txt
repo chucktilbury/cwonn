@@ -15,7 +15,7 @@ set(CWO_LIBDIR "" CACHE PATH
     "directory with libcwort.a and libcwostd.a (empty: installed driver)")
 
 # Each module is src/<name>.cwh (declarations) + src/<name>.cwo (code).
-set(APP_MODULES check satmath rng net topo sim netfile task learn trace)
+set(APP_MODULES check bytebuf satmath rng net topo sim netfile task learn trace)
 set(APP_TESTS satmath rng_file wave topo learn)
 
 add_custom_target(check COMMAND ${CMAKE_CTEST_COMMAND}

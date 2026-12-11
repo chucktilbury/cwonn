@@ -1,0 +1,171 @@
+/*
+ * netfile.cwo - implementation of netfile.cwh.
+ *
+ * Author:  Copilot App
+ * Date:    2026-12-11
+ * Related: netfile.cwh.
+ *
+ * Change list:
+ *   2026-12-11 Copilot App: first version.
+ */
+#include <cwo/file.cwh>
+#include "netfile.cwh"
+
+const int MAGIC0 = 69;
+const int MAGIC1 = 78;
+const int MAGIC2 = 71;
+const int MAGIC3 = 82;
+
+ByteBuf netfile::pack(Net net) {
+    ByteBuf b = new ByteBuf(4096);
+    Spec s = net.spec;
+    b.put_u8(MAGIC0);
+    b.put_u8(MAGIC1);
+    b.put_u8(MAGIC2);
+    b.put_u8(MAGIC3);
+    b.put_i16(NETFILE_VERSION);
+    b.put_i32((int)net.seed);
+    b.put_i32(s.topoKind);
+    b.put_i32(s.rows);
+    b.put_i32(s.cols);
+    b.put_i32(s.radius);
+    b.put_i32(s.window);
+    b.put_i32(s.hex);
+    b.put_i32(s.lateral);
+    b.put_i32(s.shortcuts);
+    b.put_i32(s.spare);
+    for (int i = 0; i < 5; i = i + 1) {
+        b.put_i32(s.layers[i]);
+    }
+    b.put_i32(s.refractory);
+    b.put_i32(s.period);
+    b.put_i32(s.weightLimit);
+    b.put_i32(s.accLimit);
+    b.put_i32(s.fwdLo);
+    b.put_i32(s.fwdHi);
+    b.put_i32(s.othLo);
+    b.put_i32(s.othHi);
+    b.put_i32(s.thrBase);
+    b.put_i32(net.nCells);
+    b.put_i32(net.nEdges);
+    for (int i = 0; i < NUM_INPUTS; i = i + 1) {
+        b.put_i32(net.inCells[i]);
+    }
+    for (int i = 0; i < NUM_OUTPUTS; i = i + 1) {
+        b.put_i32(net.outCells[i]);
+    }
+    for (int c = 0; c < net.nCells; c = c + 1) {
+        b.put_u8((int)net.kind[c]);
+        b.put_i16((int)net.thr[c]);
+    }
+    for (int e = 0; e < net.nEdges; e = e + 1) {
+        b.put_i32(net.esrc[e]);
+        b.put_i32(net.edst[e]);
+        b.put_i8((int)net.w[e]);
+        b.put_u8((int)net.plast[e]);
+        b.put_u8((int)net.used[e]);
+    }
+    uint32 sum = b.checksum(b.len);
+    b.put_i32((int)sum);
+    return b;
+}
+
+void need(bool ok, String what) {
+    if (!ok) {
+        throw new ParseException(f"network file: {what}");
+    }
+}
+
+// Rebuild a Net from a packed buffer. The edge order in the file is the
+// receiver-sorted order, so build_index() reproduces the same indexes.
+Net netfile::unpack(ByteBuf b) {
+    need(b.len >= 10, "too short");
+    uint32 want = b.checksum(b.len - 4);
+    b.pos = 0;
+    need(b.get_u8() == MAGIC0 && b.get_u8() == MAGIC1
+        && b.get_u8() == MAGIC2 && b.get_u8() == MAGIC3, "bad magic");
+    int ver = b.get_i16();
+    need(ver == NETFILE_VERSION, f"unsupported version {ver}");
+    Spec s = new Spec();
+    int seed = b.get_i32();
+    s.topoKind = b.get_i32();
+    s.rows = b.get_i32();
+    s.cols = b.get_i32();
+    s.radius = b.get_i32();
+    s.window = b.get_i32();
+    s.hex = b.get_i32();
+    s.lateral = b.get_i32();
+    s.shortcuts = b.get_i32();
+    s.spare = b.get_i32();
+    for (int i = 0; i < 5; i = i + 1) {
+        s.layers[i] = b.get_i32();
+    }
+    s.refractory = b.get_i32();
+    s.period = b.get_i32();
+    s.weightLimit = b.get_i32();
+    s.accLimit = b.get_i32();
+    s.fwdLo = b.get_i32();
+    s.fwdHi = b.get_i32();
+    s.othLo = b.get_i32();
+    s.othHi = b.get_i32();
+    s.thrBase = b.get_i32();
+    int nCells = b.get_i32();
+    int nEdges = b.get_i32();
+    need(nCells > 0 && nCells < 10000000, "bad cell count");
+    need(nEdges >= 0 && nEdges < 100000000, "bad edge count");
+    need(b.remaining() >= NUM_INPUTS * 4 + NUM_OUTPUTS * 4 + nCells * 3
+        + nEdges * 11 + 4, "truncated");
+    Net net = new Net(s, (uint32)seed);
+    net.init_cells(nCells);
+    for (int i = 0; i < NUM_INPUTS; i = i + 1) {
+        net.inCells[i] = b.get_i32();
+        need(net.inCells[i] >= 0 && net.inCells[i] < nCells, "bad input cell");
+    }
+    for (int i = 0; i < NUM_OUTPUTS; i = i + 1) {
+        net.outCells[i] = b.get_i32();
+        need(net.outCells[i] >= 0 && net.outCells[i] < nCells,
+            "bad output cell");
+    }
+    for (int c = 0; c < nCells; c = c + 1) {
+        net.kind[c] = (uint8)b.get_u8();
+        net.thr[c] = (int16)b.get_i16();
+    }
+    for (int e = 0; e < nEdges; e = e + 1) {
+        int src = b.get_i32();
+        int dst = b.get_i32();
+        need(src >= 0 && src < nCells && dst >= 0 && dst < nCells,
+            "bad edge index");
+        net.add_edge(src, dst, b.get_i8());
+        net.plast[e] = (uint8)b.get_u8();
+        net.used[e] = (uint8)b.get_u8();
+    }
+    uint32 got = (uint32)b.get_i32();
+    need(got == want, "checksum mismatch");
+    need(b.remaining() == 0, "trailing data");
+    net.build_index();
+    return net;
+}
+
+void netfile::save(Net net, String path) {
+    ByteBuf b = netfile::pack(net);
+    File f = File.open(path, "wb");
+    try {
+        f.write_bytes(b.data, 0, b.len);
+    } finally {
+        f.close();
+    }
+}
+
+Net netfile::load(String path) {
+    File f = File.open(path, "rb");
+    try {
+        int n = (int)f.size();
+        ByteBuf b = new ByteBuf(n + 16);
+        int got = f.read(b.data, 0, n);
+        need(got == n, "short read");
+        b.len = n;
+        return netfile::unpack(b);
+    } finally {
+        f.close();
+    }
+}

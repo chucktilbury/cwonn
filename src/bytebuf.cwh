@@ -1,0 +1,38 @@
+/*
+ * bytebuf.cwh - growable byte buffer with fixed-order (big-endian) packing.
+ *
+ * Author:  Copilot App
+ * Date:    2026-12-11
+ * Related: bytebuf.cwo, netfile.cwh.
+ *
+ * The network file is written through a ByteBuf so that integer widths and
+ * byte order are explicit and identical on every machine. Reads past the
+ * end throw ParseException.
+ *
+ * Change list:
+ *   2026-12-11 Copilot App: first version.
+ */
+#ifndef CWONN_BYTEBUF_CWH
+#define CWONN_BYTEBUF_CWH
+#include <cwo/exceptions.cwh>
+
+class ByteBuf {
+public:
+    char[] data;
+    int len;
+    int pos;
+
+    ByteBuf(int capacity);
+    void put_u8(int v);
+    void put_i8(int v);
+    void put_i16(int v);
+    void put_i32(int v);
+    int get_u8();
+    int get_i8();
+    int get_i16();
+    int get_i32();
+    int remaining();
+    // Checksum over bytes 0..n-1 (rotate-and-xor, 32 bit, unsigned wrap).
+    uint32 checksum(int n);
+}
+#endif
