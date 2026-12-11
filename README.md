@@ -48,13 +48,11 @@ Default flat 16x16 grid, 4 cases per single task, tick budget 40, no tuning
 beyond choosing the default init (see notes). Results depend strongly on the
 seed and on `--accept-equal`:
 
-- Seed 7, strict keep-if-better, 20000 trials: AND 4/4, OR 4/4, XOR 4/4,
-  NOT 4/4... except some runs stall (e.g. OR 3/4). With seed 1 strict
-  improvement almost never happens (a perturbation rarely changes any
-  output) and the score stays at its start value (AND 3/4, OR 1/4, XOR 2/4,
-  NOT 2/4 after 50000 trials).
-- With `--accept-equal` (neutral drift) seed 7 reached 4/4 on all four
-  tasks; one run (XOR, seed 7 CLI) stalled at 2/4.
+- Seed 7, CLI, 20000 trials: strict keep-if-better gave AND 4/4, OR 3/4,
+  XOR 4/4, NOT 4/4; with `--accept-equal` AND 4/4, OR 4/4, XOR 4/4, NOT 2/4.
+- Seed 1, strict, 50000 trials: almost no change is ever kept (a single
+  perturbation rarely changes any output); AND 3/4, OR 1/4, XOR 2/4, NOT
+  2/4. With accept-equal: AND 4/4, OR 1/4, XOR 2/4, NOT 2/4.
 - Combined 16-case task (all ops, one net): 12/16 to 15/16 after 30000
   trials depending on mode and seed; not reliably solved.
 
