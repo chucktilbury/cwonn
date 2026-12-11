@@ -1,0 +1,94 @@
+#!/usr/bin/env bash
+
+set -o errexit -o nounset -o pipefail
+
+if [[ -n "${_PROJECT_NAME:-}" ]]; then
+    printf 'A project shell is already active (%s). Exit it before starting another.\n' \
+        "$_PROJECT_NAME" >&2
+    exit 1
+fi
+
+usage() {
+    printf 'Usage: %s [--clean] [debug|release|profile]\n' "$0" >&2
+    exit 2
+}
+
+clean_first=false
+build_type=""
+for arg in "$@"; do
+    case "$arg" in
+        --clean)
+            if [[ "$clean_first" == true ]]; then
+                usage
+            fi
+            clean_first=true
+            ;;
+        debug|release|profile)
+            if [[ -n "$build_type" ]]; then
+                usage
+            fi
+            build_type="$arg"
+            ;;
+        *)
+            printf 'Unknown argument: %s\n' "$arg" >&2
+            usage
+            ;;
+    esac
+done
+
+case "$build_type" in
+    "")
+        cmake_build_type=""
+        ;;
+    debug)
+        cmake_build_type=Debug
+        ;;
+    release)
+        cmake_build_type=Release
+        ;;
+    profile)
+        cmake_build_type=RelWithDebInfo
+        ;;
+esac
+
+project_root="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd -P)"
+build_dir="$project_root/build"
+
+if [[ "$clean_first" == true ]]; then
+    "$project_root/scripts/clean"
+fi
+
+export _PROJECT_LOC="$project_root"
+export _PROJECT_NAME="$(basename -- "$project_root")"
+
+cmake_args=()
+if [[ -n "$cmake_build_type" ]]; then
+    cmake_args+=("-DCMAKE_BUILD_TYPE=$cmake_build_type")
+fi
+if ! cmake -S "$project_root" -B "$build_dir" "${cmake_args[@]}"; then
+    printf 'CMake configuration failed; project shell was not started.\n' >&2
+    exit 1
+fi
+
+cmake_build_type="$(sed -n 's/^CMAKE_BUILD_TYPE:[^=]*=//p' "$build_dir/CMakeCache.txt" | head -n 1)"
+case "$cmake_build_type" in
+    Debug)
+        build_type=debug
+        ;;
+    Release)
+        build_type=release
+        ;;
+    RelWithDebInfo)
+        build_type=profile
+        ;;
+    "")
+        build_type=default
+        ;;
+    *)
+        build_type="${cmake_build_type,,}"
+        ;;
+esac
+export _BUILD_TYPE="$build_type"
+export CWOAGC_BUILD_TYPE="$cmake_build_type"
+
+bash --rcfile "$project_root/.project_env" -i
