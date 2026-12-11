@@ -1,0 +1,97 @@
+/*
+ * trace.cwo - implementation of trace.cwh.
+ *
+ * Author:  Copilot App
+ * Date:    2026-12-11
+ * Related: trace.cwh.
+ *
+ * Change list:
+ *   2026-12-11 Copilot App: first version.
+ */
+#include "trace.cwh"
+#include "topo.cwh"
+
+const int LOG_COLS = 7;
+
+AccuracyLog::AccuracyLog() {
+    this.n = 0;
+    this.data = new int[LOG_COLS * 64];
+}
+
+void AccuracyLog::add(int trial, int score, int cases, int gscore,
+    int gcases, int kept, int reverted) {
+    if ((this.n + 1) * LOG_COLS > this.data.length) {
+        int[] nd = new int[this.data.length * 2];
+        for (int i = 0; i < this.n * LOG_COLS; i = i + 1) {
+            nd[i] = this.data[i];
+        }
+        this.data = nd;
+    }
+    int o = this.n * LOG_COLS;
+    this.data[o] = trial;
+    this.data[o + 1] = score;
+    this.data[o + 2] = cases;
+    this.data[o + 3] = gscore;
+    this.data[o + 4] = gcases;
+    this.data[o + 5] = kept;
+    this.data[o + 6] = reverted;
+    this.n = this.n + 1;
+}
+
+String AccuracyLog::csv() {
+    StringBuilder sb = new StringBuilder();
+    sb.append("trial,score,cases,guard_score,guard_cases,kept,reverted\n");
+    for (int r = 0; r < this.n; r = r + 1) {
+        int o = r * LOG_COLS;
+        sb.append(f"{this.data[o]},{this.data[o + 1]},{this.data[o + 2]},");
+        sb.append(f"{this.data[o + 3]},{this.data[o + 4]},");
+        sb.append(f"{this.data[o + 5]},{this.data[o + 6]}\n");
+    }
+    return sb.to_string();
+}
+
+String trace::frame(Sim sim) {
+    Net net = sim.net;
+    int rows = net.spec.rows;
+    int cols = net.spec.cols;
+    StringBuilder sb = new StringBuilder();
+    for (int r = 0; r < rows; r = r + 1) {
+        for (int c = 0; c < cols; c = c + 1) {
+            int cell = c * rows + r;
+            if (cell >= net.nCells) {
+                sb.append(" ");
+            } else if (sim.is_active(cell)) {
+                sb.append("#");
+            } else if (sim.refractory_of(cell) > 0) {
+                sb.append("o");
+            } else {
+                sb.append(".");
+            }
+        }
+        sb.append("\n");
+    }
+    return sb.to_string();
+}
+
+String trace::wave(Sim sim, int[] cells, int count, int maxTicks) {
+    StringBuilder sb = new StringBuilder();
+    sim.reset();
+    sim.inject(cells, count);
+    sb.append(f"tick {sim.tick} active {sim.curN}\n");
+    sb.append(trace::frame(sim));
+    while (sim.tick < maxTicks && sim.curN > 0 && sim.result() < 0) {
+        sim.step();
+        sb.append(f"tick {sim.tick} active {sim.curN}\n");
+        sb.append(trace::frame(sim));
+    }
+    sb.append(f"result {sim.result()}\n");
+    return sb.to_string();
+}
+
+String trace::activity(Sim sim) {
+    StringBuilder sb = new StringBuilder();
+    for (int i = 0; i < sim.actLogN; i = i + 1) {
+        sb.append(f"{i},{sim.actLog[i]}\n");
+    }
+    return sb.to_string();
+}

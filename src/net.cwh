@@ -58,6 +58,7 @@ public:
     int othLo;
     int othHi;
     int thrBase;
+    int inhib;      // percent of forward-window edges made inhibitory
 
     Spec();
     Spec copy();

@@ -1,0 +1,170 @@
+/*
+ * learn.cwo - implementation of learn.cwh.
+ *
+ * Author:  Copilot App
+ * Date:    2026-12-11
+ * Related: learn.cwh.
+ *
+ * Change list:
+ *   2026-12-11 Copilot App: first version.
+ */
+#include "learn.cwh"
+
+const int MAX_PERTURB = 3;
+const int BIG_STEP = 16;
+const int BIG_STEP_ONE_IN = 20;
+const int CELL_ONE_IN = 20;
+
+Learner::Learner(Net net, Rng rng, Cases cases, int budget) {
+    this.net = net;
+    this.sim = new Sim(net);
+    this.rng = rng;
+    this.cases = cases;
+    this.guard = new Cases();
+    this.enabled = true;
+    this.budget = budget;
+    this.annealTrials = 20000;
+    this.decayEvery = 1000;
+    this.undoIdx = new int[MAX_PERTURB];
+    this.undoOld = new int[MAX_PERTURB];
+    this.undoPlast = new int[MAX_PERTURB];
+    this.undoIsCell = new int[MAX_PERTURB];
+}
+
+int Learner::score() {
+    return task::score(this.sim, this.cases, this.budget, null);
+}
+
+int Learner::guard_score() {
+    if (this.guard.n == 0) {
+        return 0;
+    }
+    return task::score(this.sim, this.guard, this.budget, null);
+}
+
+// Largest step allowed for an edge of the given plasticity: shrinks as
+// plasticity rises (consolidation) and as training anneals; at least 1.
+int Learner::step_size(int plast) {
+    int t = this.trials < this.annealTrials ? this.trials : this.annealTrials;
+    int ann = 256;
+    if (this.annealTrials > 0) {
+        ann = 256 - (192 * t) / this.annealTrials;
+    }
+    int cap = ((PLAST_MAX + 1 - plast) * ann) / 256;
+    return cap < 1 ? 1 : cap;
+}
+
+// Change one edge weight (isCell 0) or cell threshold (isCell 1) by a
+// random step and remember the old value in undo slot k.
+void Learner::perturb(int k, int isCell, int idx) {
+    Net net = this.net;
+    int lim = net.spec.weightLimit;
+    int plast = isCell == 1 ? 0 : (int)net.plast[idx];
+    int mag = this.rng.range(1, 4);
+    if (this.rng.one_in(BIG_STEP_ONE_IN)) {
+        mag = BIG_STEP;
+    }
+    int cap = this.step_size(plast);
+    mag = mag < cap ? mag : cap;
+    int delta = this.rng.one_in(2) ? mag : -mag;
+    this.undoIsCell[k] = isCell;
+    this.undoIdx[k] = idx;
+    if (isCell == 1) {
+        this.undoOld[k] = (int)net.thr[idx];
+        net.thr[idx] = sat::add_acc(net.thr[idx], delta, net.spec.accLimit);
+    } else {
+        this.undoOld[k] = (int)net.w[idx];
+        this.undoPlast[k] = plast;
+        net.w[idx] = sat::add_weight(net.w[idx], delta, lim);
+    }
+}
+
+void Learner::revert(int n) {
+    for (int k = n - 1; k >= 0; k = k - 1) {
+        int idx = this.undoIdx[k];
+        if (this.undoIsCell[k] == 1) {
+            this.net.thr[idx] = (int16)this.undoOld[k];
+        } else {
+            this.net.w[idx] = (int8)this.undoOld[k];
+        }
+    }
+}
+
+// One trial. Side effects: perturbs and then keeps or reverts weights,
+// thresholds and plasticity of the net; sets used flags.
+int Learner::trial() {
+    this.trials = this.trials + 1;
+    Sim sim = this.sim;
+    sim.track = true;
+    sim.clear_fired();
+    int base = this.score();
+    sim.track = false;
+    if (!this.enabled || base == this.cases.n || sim.firedEdgeN == 0) {
+        return base;
+    }
+    int guardBase = this.guard_score();
+    int n = 1 + this.rng.below(MAX_PERTURB);
+    for (int k = 0; k < n; k = k + 1) {
+        if (this.rng.one_in(CELL_ONE_IN) && sim.firedCellN > 0) {
+            this.perturb(k, 1, sim.firedCells[this.rng.below(sim.firedCellN)]);
+        } else {
+            this.perturb(k, 0, sim.firedEdges[this.rng.below(sim.firedEdgeN)]);
+        }
+    }
+    int cand = this.score();
+    bool better = cand > base || (this.acceptEqual && cand == base);
+    bool keep = better;
+    if (keep && this.guard.n > 0 && this.guard_score() < guardBase) {
+        keep = false;
+        this.guardBlocked = this.guardBlocked + 1;
+    }
+    for (int k = 0; k < n; k = k + 1) {
+        if (this.undoIsCell[k] == 0) {
+            int e = this.undoIdx[k];
+            int p = (int)this.net.plast[e] + (keep ? 1 : -1);
+            this.net.plast[e] = (uint8)sat::clamp(p, 0, PLAST_MAX);
+        }
+    }
+    if (keep) {
+        this.kept = this.kept + 1;
+        base = cand;
+    } else {
+        this.revert(n);
+        this.reverted = this.reverted + 1;
+    }
+    if (this.decayEvery > 0 && this.trials % this.decayEvery == 0) {
+        this.decay();
+    }
+    return base;
+}
+
+// Unused edges drift 1 unit toward 0; used edges are exempt. Clears the
+// used flags to start the next period.
+void Learner::decay() {
+    Net net = this.net;
+    for (int e = 0; e < net.nEdges; e = e + 1) {
+        if (net.used[e] == 0) {
+            net.w[e] = (int8)sat::toward_zero((int)net.w[e], 1);
+        }
+        net.used[e] = 0;
+    }
+}
+
+int Learner::run(int maxTrials, int logEvery, AccuracyLog log) {
+    int s = this.score();
+    int t = 0;
+    while (t < maxTrials && s < this.cases.n) {
+        s = this.trial();
+        t = t + 1;
+        if (log != null && logEvery > 0 && this.trials % logEvery == 0) {
+            log.add(this.trials, s, this.cases.n, this.guard_score(),
+                this.guard.n, this.kept, this.reverted);
+        }
+    }
+    s = this.score();
+    if (log != null) {
+        log.add(this.trials, s, this.cases.n, this.guard_score(),
+            this.guard.n, this.kept, this.reverted);
+    }
+    return s;
+}

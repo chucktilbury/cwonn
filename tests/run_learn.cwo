@@ -1,0 +1,50 @@
+// Learning loop: determinism, on/off flag, regression guard, and an honest
+// attempt at spec test-plan item 4 (reported, not asserted).
+#include <cwo/io.cwh>
+#include "check.cwh"
+#include "learn.cwh"
+#include "topo.cwh"
+
+Learner make(int op, uint32 seed) {
+    Net net = topo::build_flat(new Spec(), seed);
+    return new Learner(net, new Rng(seed + 1), task::exhaustive(op), 40);
+}
+
+int main(String[] args) {
+    Learner a = make(OP_OR, 5);
+    Learner b = make(OP_OR, 5);
+    a.acceptEqual = true;
+    b.acceptEqual = true;
+    int sa = a.run(500, 0, null);
+    int sb = b.run(500, 0, null);
+    chk::int_eq("deterministic score", sa, sb);
+    chk::is_true("deterministic net", a.net.diff(b.net).length() == 0);
+
+    Learner off = make(OP_OR, 5);
+    Net before = topo::build_flat(new Spec(), 5);
+    off.enabled = false;
+    off.run(200, 0, null);
+    bool same = true;
+    for (int e = 0; e < before.nEdges; e = e + 1) {
+        same = same && before.w[e] == off.net.w[e]
+            && before.plast[e] == off.net.plast[e];
+    }
+    chk::is_true("learning off changes nothing", same);
+
+    Learner g = make(OP_AND, 5);
+    g.acceptEqual = true;
+    g.guard = task::exhaustive(OP_AND);
+    int gStart = g.guard_score();
+    g.cases = task::exhaustive(OP_OR);
+    g.run(2000, 0, null);
+    chk::is_true("regression guard holds", g.guard_score() >= gStart);
+
+    for (int op = 0; op < 4; op = op + 1) {
+        Learner l = make(op, 7);
+        l.acceptEqual = true;
+        int s0 = l.score();
+        int s1 = l.run(5000, 0, null);
+        println(f"item4 {task::op_name(op)} {s0} -> {s1}/{l.cases.n}");
+    }
+    return chk::finish();
+}

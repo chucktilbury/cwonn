@@ -18,10 +18,15 @@ void try_edge(Net net, int src, int dst, int weight) {
     }
 }
 
-// Add a forward edge with a weight from the forward range.
+// Add a forward edge with a weight from the forward range; spec.inhib
+// percent of them get the negated weight (feed-forward inhibition).
 void fwd_edge(Net net, Rng rng, int src, int dst) {
     Spec s = net.spec;
-    try_edge(net, src, dst, rng.range(s.fwdLo, s.fwdHi));
+    int wt = rng.range(s.fwdLo, s.fwdHi);
+    if (rng.below(100) < s.inhib) {
+        wt = -wt;
+    }
+    try_edge(net, src, dst, wt);
 }
 
 void oth_edge(Net net, Rng rng, int src, int dst) {

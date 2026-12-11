@@ -1,0 +1,38 @@
+/*
+ * trace.cwh - instrumentation: accuracy curve and text wave visualizer.
+ *
+ * Author:  Copilot App
+ * Date:    2026-12-11
+ * Related: trace.cwo, sim.cwh, learn.cwh.
+ *
+ * Change list:
+ *   2026-12-11 Copilot App: first version.
+ */
+#ifndef CWONN_TRACE_CWH
+#define CWONN_TRACE_CWH
+#include <cwo/str.cwh>
+#include "sim.cwh"
+
+// Accuracy curve rows: trial, score, cases, guard score, guard cases,
+// kept and reverted counts. Rendered as CSV.
+class AccuracyLog {
+public:
+    int n;
+    int[] data;
+
+    AccuracyLog();
+    void add(int trial, int score, int cases, int gscore, int gcases,
+        int kept, int reverted);
+    String csv();
+}
+
+namespace trace {
+    // One frame of the grid: '#' active, 'o' refractory, '.' idle, with
+    // rows printed top to bottom and columns left to right.
+    String frame(Sim sim);
+    // Runs a case and renders a frame per tick, up to maxTicks.
+    String wave(Sim sim, int[] cells, int count, int maxTicks);
+    // Activity count per tick of the last run (needs sim.logActivity).
+    String activity(Sim sim);
+}
+#endif

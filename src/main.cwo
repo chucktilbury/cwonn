@@ -1,2 +1,175 @@
+/*
+ * main.cwo - command-line driver for the engram grid simulator.
+ *
+ * Author:  Copilot App
+ * Date:    2026-12-11
+ * Related: README.md, docs/spec.md.
+ *
+ * Commands: build, info, run, wave, learn. See --help.
+ *
+ * Change list:
+ *   2026-12-11 Copilot App: first version.
+ */
 #include <cwo/io.cwh>
-int main(String[] args) { return 0; }
+#include <cwo/file.cwh>
+#include "cli.cwh"
+#include "learn.cwh"
+#include "netfile.cwh"
+#include "topo.cwh"
+
+const String VERSION = "0.1.0";
+
+static Spec spec_from(Cli cli) {
+    Spec s = new Spec();
+    s.rows = (int)cli.number("rows", s.rows);
+    s.cols = (int)cli.number("cols", s.cols);
+    s.radius = (int)cli.number("radius", s.radius);
+    s.lateral = (int)cli.number("lateral", s.lateral);
+    s.shortcuts = (int)cli.number("shortcuts", s.shortcuts);
+    s.spare = (int)cli.number("spare", s.spare);
+    s.refractory = (int)cli.number("refractory", s.refractory);
+    s.period = (int)cli.number("k", s.period);
+    s.thrBase = (int)cli.number("thr", s.thrBase);
+    s.inhib = (int)cli.number("inhib", s.inhib);
+    if (cli.provided("hex")) {
+        s.hex = 1;
+    }
+    if (cli.value("topology") == "tapered") {
+        s.topoKind = TOPO_TAPERED;
+    }
+    return s;
+}
+
+static Net make_net(Cli cli) {
+    uint32 seed = (uint32)cli.number("seed", 1);
+    if (cli.provided("net")) {
+        return netfile::load(cli.value("net"));
+    }
+    Spec s = spec_from(cli);
+    if (cli.value("topology") == "and") {
+        return topo::hand_and(s);
+    }
+    if (s.topoKind == TOPO_TAPERED) {
+        return topo::build_tapered(s, seed);
+    }
+    return topo::build_flat(s, seed);
+}
+
+static Cases make_cases(Cli cli) {
+    String t = cli.value("task");
+    if (t == "all") {
+        return task::all_ops();
+    }
+    return task::exhaustive(task::parse_op(t));
+}
+
+static int cmd_run(Cli cli, Net net) {
+    Sim sim = new Sim(net);
+    Cases cs = make_cases(cli);
+    int budget = (int)cli.number("budget", 40);
+    int[] per = new int[cs.n];
+    int sc = task::score(sim, cs, budget, per);
+    for (int i = 0; i < cs.n; i = i + 1) {
+        String verdict = per[i] == 1 ? "ok" : "WRONG";
+        println(f"{task::op_name(cs.op[i])} {cs.a[i]} {cs.b[i]} "
+            .concat(f"expect {cs.expect[i]} {verdict}"));
+    }
+    println(f"score {sc}/{cs.n}");
+    return 0;
+}
+
+static int cmd_wave(Cli cli, Net net) {
+    Sim sim = new Sim(net);
+    Cases cs = make_cases(cli);
+    int[] cells = new int[4];
+    int n = task::encode(net, cs.a[0], cs.b[0], cs.op[0], cells);
+    print(trace::wave(sim, cells, n, (int)cli.number("budget", 40)));
+    return 0;
+}
+
+static int cmd_learn(Cli cli, Net net) {
+    Cases cs = make_cases(cli);
+    Rng rng = new Rng((uint32)cli.number("seed", 1) + 12345);
+    int budget = (int)cli.number("budget", 40);
+    Learner l = new Learner(net, rng, cs, budget);
+    l.enabled = !cli.provided("no-learning");
+    l.acceptEqual = cli.provided("accept-equal");
+    AccuracyLog log = new AccuracyLog();
+    int start = l.score();
+    int end = l.run((int)cli.number("trials", 5000),
+        (int)cli.number("log-every", 100), log);
+    println(f"learn start {start}/{cs.n} end {end}/{cs.n}"
+        .concat(f" trials {l.trials} kept {l.kept} reverted {l.reverted}"));
+    if (cli.provided("log")) {
+        file::write_text(cli.value("log"), log.csv());
+    }
+    return 0;
+}
+
+int main(String[] args) {
+    Cli cli = new Cli("engram", "Engram grid toy simulator.", VERSION);
+    cli.add_help("h", "help");
+    cli.add_version("V", "version");
+    cli.add_string("net", "n", "net", "network file to load");
+    cli.add_string("out", "o", "out", "network file to write");
+    cli.add_number("seed", "s", "seed", "PRNG seed");
+    cli.add_string("topology", "t", "topology",
+        "flat, tapered or and (hand-wired AND)", "flat");
+    cli.add_string("task", null, "task", "and, or, xor, not or all", "and");
+    cli.add_number("rows", null, "rows", "grid rows");
+    cli.add_number("cols", null, "cols", "grid columns");
+    cli.add_number("radius", null, "radius", "forward window radius");
+    cli.add_number("lateral", null, "lateral", "lateral edges per cell");
+    cli.add_number("shortcuts", null, "shortcuts", "random shortcuts");
+    cli.add_number("spare", null, "spare", "spare cells");
+    cli.add_number("refractory", null, "refractory", "refractory N");
+    cli.add_number("k", null, "k", "input period K");
+    cli.add_number("thr", null, "thr", "base threshold");
+    cli.add_number("inhib", null, "inhib", "percent inhibitory forward");
+    cli.add_number("budget", null, "budget", "ticks per case");
+    cli.add_number("trials", null, "trials", "learning trials");
+    cli.add_number("log-every", null, "log-every", "log interval");
+    cli.add_string("log", null, "log", "accuracy curve CSV file");
+    cli.add_switch("hex", null, "hex", "hex-like neighbourhood");
+    cli.add_switch("no-learning", null, "no-learning", "learning off");
+    cli.add_switch("accept-equal", null, "accept-equal",
+        "keep neutral changes");
+    cli.add_positional("command", "build, info, run, wave or learn",
+        true, false);
+    if (cli.parse(args) != CLI_OK) {
+        eprintln(f"engram: {cli.error()}");
+        return 2;
+    }
+    if (cli.action() == CLI_ACTION_HELP) {
+        print(cli.help_text());
+        return 0;
+    }
+    if (cli.action() == CLI_ACTION_VERSION) {
+        println(f"engram {VERSION}");
+        return 0;
+    }
+    String cmd = cli.positional_count() > 0 ? cli.positional_at(0) : "";
+    try {
+        Net net = make_net(cli);
+        int rc = 0;
+        if (cmd == "build" || cmd == "info") {
+            println(net.summary());
+        } else if (cmd == "run") {
+            rc = cmd_run(cli, net);
+        } else if (cmd == "wave") {
+            rc = cmd_wave(cli, net);
+        } else if (cmd == "learn") {
+            rc = cmd_learn(cli, net);
+        } else {
+            eprintln(f"engram: unknown command {cmd}");
+            return 2;
+        }
+        if (cli.provided("out")) {
+            netfile::save(net, cli.value("out"));
+        }
+        return rc;
+    } catch (Exception e) {
+        eprintln(f"engram: {e.message}");
+        return 1;
+    }
+}

@@ -1,0 +1,65 @@
+/*
+ * learn.cwh - Phase 1 learning: random local perturbation, keep if better.
+ *
+ * Author:  Copilot App
+ * Date:    2026-12-11
+ * Related: learn.cwo, task.cwh, sim.cwh, docs/spec.md section 5.
+ *
+ * Weights are constant inside a trial and change only between trials. A
+ * trial scores the case set and records which edges and cells fired; if the
+ * score is not already perfect, 1 to 3 of the fired edges (rarely a cell
+ * threshold) are perturbed by +/-1..4 (1 in 20: +/-16), the step capped by
+ * the edge plasticity and an annealing schedule. The change is kept only if
+ * the score improves and the regression guard (the cases of earlier tasks)
+ * does not drop; otherwise it is reverted. Plasticity rises by 1 when a
+ * change is kept and falls by 1 when reverted. Every decayEvery trials
+ * edges that carried no pulse drift 1 toward 0. With learning off nothing
+ * changes. Replay of earlier tasks is the same mechanism as the guard.
+ *
+ * Change list:
+ *   2026-12-11 Copilot App: first version.
+ */
+#ifndef CWONN_LEARN_CWH
+#define CWONN_LEARN_CWH
+#include "rng.cwh"
+#include "task.cwh"
+#include "trace.cwh"
+
+class Learner {
+public:
+    Net net;
+    Sim sim;
+    Rng rng;
+    Cases cases;        // the task being learned
+    Cases guard;        // earlier tasks (regression guard), may be empty
+    bool enabled;       // global learning on/off flag
+    bool acceptEqual;   // keep a change that leaves the score unchanged
+    int budget;         // tick budget per case
+    int annealTrials;   // trials over which the step size anneals
+    int decayEvery;     // trials between decay passes (0: never)
+    int trials;
+    int kept;
+    int reverted;
+    int guardBlocked;   // changes refused by the regression guard
+
+    Learner(Net net, Rng rng, Cases cases, int budget);
+    int score();
+    int guard_score();
+    // One trial; returns the score of the net after it.
+    int trial();
+    // Run up to maxTrials trials; stops early at a perfect score. Rows go
+    // to log every logEvery trials (log may be null).
+    int run(int maxTrials, int logEvery, AccuracyLog log);
+    void decay();
+
+private:
+    int[] undoIdx;
+    int[] undoOld;
+    int[] undoPlast;
+    int[] undoIsCell;
+
+    int step_size(int plast);
+    void perturb(int k, int isCell, int idx);
+    void revert(int n);
+}
+#endif

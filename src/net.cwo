@@ -36,7 +36,8 @@ Spec::Spec() {
     this.fwdHi = 60;
     this.othLo = -20;
     this.othHi = 20;
-    this.thrBase = 60;
+    this.thrBase = 45;
+    this.inhib = 40;
 }
 
 Spec Spec::copy() {
@@ -62,6 +63,7 @@ Spec Spec::copy() {
     s.othLo = this.othLo;
     s.othHi = this.othHi;
     s.thrBase = this.thrBase;
+    s.inhib = this.inhib;
     return s;
 }
 
@@ -201,7 +203,7 @@ String Net::diff(Net other) {
             || a.weightLimit != b.weightLimit || a.accLimit != b.accLimit
             || a.fwdLo != b.fwdLo || a.fwdHi != b.fwdHi
             || a.othLo != b.othLo || a.othHi != b.othHi
-            || a.thrBase != b.thrBase) {
+            || a.thrBase != b.thrBase || a.inhib != b.inhib) {
         return "spec";
     }
     for (int i = 0; i < 5; i = i + 1) {

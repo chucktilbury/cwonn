@@ -1,0 +1,42 @@
+// Topology builders: fan-in, inputs/outputs, tapered layers, shortcuts.
+#include <cwo/io.cwh>
+#include "check.cwh"
+#include "topo.cwh"
+
+int max_fan_in(Net net) {
+    int m = 0;
+    for (int c = 0; c < net.nCells; c = c + 1) {
+        int f = net.fan_in(c);
+        m = f > m ? f : m;
+    }
+    return m;
+}
+
+int main(String[] args) {
+    Spec s = new Spec();
+    s.lateral = 0;
+    s.radius = 2;
+    Net flat = topo::build_flat(s, 3);
+    chk::int_eq("flat input cells", flat.inCells.length, 8);
+    chk::int_eq("flat output cells", flat.outCells.length, 2);
+    int fi = max_fan_in(flat);
+    chk::is_true(f"flat fan-in bounded ({fi})", fi <= 12);
+    chk::is_true("flat has edges", flat.nEdges > 0);
+
+    Net again = topo::build_flat(s, 3);
+    chk::is_true("same seed same net", flat.diff(again).length() == 0);
+    Net other = topo::build_flat(s, 4);
+    chk::is_true("other seed differs", flat.diff(other).length() > 0);
+
+    Spec sc = s.copy();
+    sc.shortcuts = 10;
+    Net withSc = topo::build_flat(sc, 3);
+    chk::is_true("shortcuts add edges", withSc.nEdges > flat.nEdges);
+
+    Spec t = new Spec();
+    t.topoKind = TOPO_TAPERED;
+    Net tap = topo::build_tapered(t, 3);
+    chk::int_eq("tapered cells", tap.nCells - t.spare, 8 + 32 + 32 + 12 + 2);
+    chk::int_eq("tapered outputs", tap.outCells.length, 2);
+    return chk::finish();
+}

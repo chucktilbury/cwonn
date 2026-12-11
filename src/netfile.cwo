@@ -46,6 +46,7 @@ ByteBuf netfile::pack(Net net) {
     b.put_i32(s.othLo);
     b.put_i32(s.othHi);
     b.put_i32(s.thrBase);
+    b.put_i32(s.inhib);
     b.put_i32(net.nCells);
     b.put_i32(net.nEdges);
     for (int i = 0; i < NUM_INPUTS; i = i + 1) {
@@ -109,6 +110,7 @@ Net netfile::unpack(ByteBuf b) {
     s.othLo = b.get_i32();
     s.othHi = b.get_i32();
     s.thrBase = b.get_i32();
+    s.inhib = b.get_i32();
     int nCells = b.get_i32();
     int nEdges = b.get_i32();
     need(nCells > 0 && nCells < 10000000, "bad cell count");
