@@ -8,21 +8,26 @@ regression guard) on a logic task (AND, OR, XOR, NOT).
 
 ## Build and test
 
-    scripts/build          # builds build/cwonn
+    scripts/setup          # configure, start a project shell (bin/ and
+                           # scripts/ on PATH); then use build, build check
+    scripts/build          # builds bin/cwonn (library in lib/)
     scripts/build check    # builds and runs the tests (ctest)
-    scripts/build clean
+    scripts/build clean    # removes build/, bin/, lib/
 
 Needs the installed cwoagc (`~/opt/cwoagc/bin` or on PATH) and clang. The
-CLI library from the cwoagc repo is vendored in `vendor/cli/`.
+CLI library from the cwoagc repo is vendored in `vendor/cli/` and built into `lib/libcli.a`.
+Executables go to `bin/`, libraries to `lib/`; the project shell from
+`scripts/setup` puts `bin/` and `scripts/` on PATH, so run `cwonn ...`
+directly (otherwise use `bin/cwonn`).
 
 ## Run
 
-    build/cwonn info [--seed S --topology flat|tapered|and ...]
-    build/cwonn run --task and|or|xor|not|all [-n net.bin]
-    build/cwonn wave --task and          # text visualizer, one frame per tick
-    build/cwonn learn --task all --trials 30000 -s 7 --accept-equal \
+    cwonn info [--seed S --topology flat|tapered|and ...]
+    cwonn run --task and|or|xor|not|all [-n net.bin]
+    cwonn wave --task and          # text visualizer, one frame per tick
+    cwonn learn --task all --trials 30000 -s 7 --accept-equal \
         --log curve.csv -o net.bin
-    build/cwonn --help
+    cwonn --help
 
 `learn` options: `--no-learning` (flag off), `--accept-equal` (keep neutral
 changes), `--log` (accuracy curve CSV). `-o` saves the network file, `-n`

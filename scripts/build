@@ -1,8 +1,8 @@
 #!/bin/sh
 # Build and test cwonn with the installed cwoagc (never raw cmake by hand).
-#   scripts/build           build build/cwonn
+#   scripts/build           build bin/cwonn
 #   scripts/build check     build, then run the tests
-#   scripts/build clean     remove build/
+#   scripts/build clean     remove build/, bin/ and lib/
 # Environment: CWOAGC (driver, default: cwoagc from PATH or
 # $HOME/opt/cwoagc/bin), CWO_CC (C compiler, default clang).
 set -e
@@ -19,7 +19,7 @@ CWO_CC=${CWO_CC:-clang}
 build=$root/build
 case "${1:-}" in
 clean)
-    rm -rf "$build"
+    rm -rf "$build" "$root/bin" "$root/lib"
     exit 0
     ;;
 esac
