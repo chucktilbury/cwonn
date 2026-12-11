@@ -1,0 +1,260 @@
+/*
+ * net.cwo - implementation of net.cwh.
+ *
+ * Author:  Copilot App
+ * Date:    2026-12-11
+ * Related: net.cwh.
+ *
+ * Change list:
+ *   2026-12-11 Copilot App: first version.
+ */
+#include "net.cwh"
+
+// Defaults follow spec section 3 and 4: 16x16 flat grid, N = 2, K = 4,
+// forward weights 20..60, other edges -20..20, threshold 60.
+Spec::Spec() {
+    this.topoKind = TOPO_FLAT;
+    this.rows = 16;
+    this.cols = 16;
+    this.radius = 3;
+    this.window = 7;
+    this.hex = 0;
+    this.lateral = 1;
+    this.shortcuts = 0;
+    this.spare = 16;
+    this.layers = new int[5];
+    this.layers[0] = 8;
+    this.layers[1] = 32;
+    this.layers[2] = 32;
+    this.layers[3] = 12;
+    this.layers[4] = 2;
+    this.refractory = 2;
+    this.period = 4;
+    this.weightLimit = WEIGHT_MAX;
+    this.accLimit = ACC_MAX;
+    this.fwdLo = 20;
+    this.fwdHi = 60;
+    this.othLo = -20;
+    this.othHi = 20;
+    this.thrBase = 60;
+}
+
+Spec Spec::copy() {
+    Spec s = new Spec();
+    s.topoKind = this.topoKind;
+    s.rows = this.rows;
+    s.cols = this.cols;
+    s.radius = this.radius;
+    s.window = this.window;
+    s.hex = this.hex;
+    s.lateral = this.lateral;
+    s.shortcuts = this.shortcuts;
+    s.spare = this.spare;
+    for (int i = 0; i < 5; i = i + 1) {
+        s.layers[i] = this.layers[i];
+    }
+    s.refractory = this.refractory;
+    s.period = this.period;
+    s.weightLimit = this.weightLimit;
+    s.accLimit = this.accLimit;
+    s.fwdLo = this.fwdLo;
+    s.fwdHi = this.fwdHi;
+    s.othLo = this.othLo;
+    s.othHi = this.othHi;
+    s.thrBase = this.thrBase;
+    return s;
+}
+
+Net::Net(Spec s, uint32 seed) {
+    this.spec = s;
+    this.seed = seed;
+    this.inCells = new int[NUM_INPUTS];
+    this.outCells = new int[NUM_OUTPUTS];
+    this.esrc = new int[64];
+    this.edst = new int[64];
+    this.w = new int8[64];
+    this.plast = new uint8[64];
+    this.used = new uint8[64];
+}
+
+// Allocate n cells, all normal with threshold spec.thrBase.
+void Net::init_cells(int n) {
+    this.nCells = n;
+    this.kind = new uint8[n];
+    this.thr = new int16[n];
+    for (int i = 0; i < n; i = i + 1) {
+        this.thr[i] = (int16)this.spec.thrBase;
+    }
+}
+
+// Append an edge; the weight is clamped to the weight limit.
+// Side effect: the edge arrays double when full. Call build_index() after
+// the last edge.
+void Net::add_edge(int src, int dst, int weight) {
+    if (this.nEdges == this.esrc.length) {
+        int cap = this.nEdges * 2;
+        int[] ns = new int[cap];
+        int[] nd = new int[cap];
+        int8[] nw = new int8[cap];
+        uint8[] np = new uint8[cap];
+        uint8[] nu = new uint8[cap];
+        for (int i = 0; i < this.nEdges; i = i + 1) {
+            ns[i] = this.esrc[i];
+            nd[i] = this.edst[i];
+            nw[i] = this.w[i];
+            np[i] = this.plast[i];
+            nu[i] = this.used[i];
+        }
+        this.esrc = ns;
+        this.edst = nd;
+        this.w = nw;
+        this.plast = np;
+        this.used = nu;
+    }
+    int e = this.nEdges;
+    this.esrc[e] = src;
+    this.edst[e] = dst;
+    int lim = this.spec.weightLimit;
+    this.w[e] = (int8)sat::clamp(weight, -lim, lim);
+    this.nEdges = e + 1;
+}
+
+bool Net::has_edge(int src, int dst) {
+    for (int e = 0; e < this.nEdges; e = e + 1) {
+        if (this.esrc[e] == src && this.edst[e] == dst) {
+            return true;
+        }
+    }
+    return false;
+}
+
+// Sort the edges by receiver (stable, so the order is deterministic) and
+// build the by-receiver and by-source indexes. Trims the edge arrays.
+void Net::build_index() {
+    int n = this.nCells;
+    int m = this.nEdges;
+    int[] cnt = new int[n + 1];
+    for (int e = 0; e < m; e = e + 1) {
+        cnt[this.edst[e] + 1] = cnt[this.edst[e] + 1] + 1;
+    }
+    for (int c = 0; c < n; c = c + 1) {
+        cnt[c + 1] = cnt[c + 1] + cnt[c];
+    }
+    this.inStart = new int[n + 1];
+    for (int c = 0; c <= n; c = c + 1) {
+        this.inStart[c] = cnt[c];
+    }
+    int[] ns = new int[m];
+    int[] nd = new int[m];
+    int8[] nw = new int8[m];
+    uint8[] np = new uint8[m];
+    uint8[] nu = new uint8[m];
+    for (int e = 0; e < m; e = e + 1) {
+        int slot = cnt[this.edst[e]];
+        cnt[this.edst[e]] = slot + 1;
+        ns[slot] = this.esrc[e];
+        nd[slot] = this.edst[e];
+        nw[slot] = this.w[e];
+        np[slot] = this.plast[e];
+        nu[slot] = this.used[e];
+    }
+    this.esrc = ns;
+    this.edst = nd;
+    this.w = nw;
+    this.plast = np;
+    this.used = nu;
+    this.outStart = new int[n + 1];
+    for (int e = 0; e < m; e = e + 1) {
+        this.outStart[this.esrc[e] + 1] = this.outStart[this.esrc[e] + 1] + 1;
+    }
+    for (int c = 0; c < n; c = c + 1) {
+        this.outStart[c + 1] = this.outStart[c + 1] + this.outStart[c];
+    }
+    this.outEdges = new int[m];
+    int[] fill = new int[n];
+    for (int e = 0; e < m; e = e + 1) {
+        int s = this.esrc[e];
+        this.outEdges[this.outStart[s] + fill[s]] = e;
+        fill[s] = fill[s] + 1;
+    }
+}
+
+int Net::fan_in(int cell) {
+    return this.inStart[cell + 1] - this.inStart[cell];
+}
+
+// First difference between this and other, or "" when identical.
+String Net::diff(Net other) {
+    if (this.seed != other.seed) {
+        return "seed";
+    }
+    if (this.nCells != other.nCells || this.nEdges != other.nEdges) {
+        return "size";
+    }
+    Spec a = this.spec;
+    Spec b = other.spec;
+    if (a.topoKind != b.topoKind || a.rows != b.rows || a.cols != b.cols
+            || a.radius != b.radius || a.window != b.window
+            || a.hex != b.hex || a.lateral != b.lateral
+            || a.shortcuts != b.shortcuts || a.spare != b.spare
+            || a.refractory != b.refractory || a.period != b.period
+            || a.weightLimit != b.weightLimit || a.accLimit != b.accLimit
+            || a.fwdLo != b.fwdLo || a.fwdHi != b.fwdHi
+            || a.othLo != b.othLo || a.othHi != b.othHi
+            || a.thrBase != b.thrBase) {
+        return "spec";
+    }
+    for (int i = 0; i < 5; i = i + 1) {
+        if (a.layers[i] != b.layers[i]) {
+            return "layers";
+        }
+    }
+    for (int i = 0; i < NUM_INPUTS; i = i + 1) {
+        if (this.inCells[i] != other.inCells[i]) {
+            return f"inCells[{i}]";
+        }
+    }
+    for (int i = 0; i < NUM_OUTPUTS; i = i + 1) {
+        if (this.outCells[i] != other.outCells[i]) {
+            return f"outCells[{i}]";
+        }
+    }
+    for (int c = 0; c < this.nCells; c = c + 1) {
+        if (this.kind[c] != other.kind[c] || this.thr[c] != other.thr[c]) {
+            return f"cell {c}";
+        }
+    }
+    for (int e = 0; e < this.nEdges; e = e + 1) {
+        if (this.esrc[e] != other.esrc[e] || this.edst[e] != other.edst[e]
+                || this.w[e] != other.w[e] || this.plast[e] != other.plast[e]
+                || this.used[e] != other.used[e]) {
+            return f"edge {e}";
+        }
+    }
+    return "";
+}
+
+String Net::summary() {
+    int minIn = 1000000;
+    int maxIn = 0;
+    int sumIn = 0;
+    int counted = 0;
+    for (int c = 0; c < this.nCells; c = c + 1) {
+        if (this.kind[c] == KIND_NORMAL || this.kind[c] == KIND_OUTPUT) {
+            int f = this.fan_in(c);
+            minIn = f < minIn ? f : minIn;
+            maxIn = f > maxIn ? f : maxIn;
+            sumIn = sumIn + f;
+            counted = counted + 1;
+        }
+    }
+    int avg10 = counted > 0 ? (sumIn * 10) / counted : 0;
+    int nc = this.nCells;
+    int ne = this.nEdges;
+    int avgInt = avg10 / 10;
+    int avgFrac = avg10 % 10;
+    String a = f"cells={nc} edges={ne} seed={this.seed} ";
+    String b = f"fan-in min/avg/max={minIn}/{avgInt}.{avgFrac}/{maxIn} ";
+    String c = f"N={this.spec.refractory} K={this.spec.period}";
+    return a.concat(b).concat(c);
+}

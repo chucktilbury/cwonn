@@ -1,0 +1,276 @@
+/*
+ * cli.cwh - the standard command-line parser for Cwo programs.
+ *
+ * Related: cli.h (the C parser), cli_bind.h (helpers), cli_bind.cwh (the
+ * generated binding), README.md, tests/cli/cwo.
+ *
+ * Wraps libs/cli. The class Cli owns the C parser, hides the c_str and
+ * pointer plumbing and returns Strings. A program registers options,
+ * calls parse(args), and asks questions. Link libcwoagc_cli.a with
+ * --link-arg. Nothing here exits or prints; errors are a status or error().
+ */
+#ifndef CWO_CLI_CWH
+#define CWO_CLI_CWH
+#include <cwo/str.cwh>
+#include "cli_bind.cwh"
+
+// Option flags for Cli.add().
+const int CLI_F_LIST = 1;
+const int CLI_F_REQUIRED = 2;
+const int CLI_F_NOSPLIT = 4;
+const int CLI_F_SINGLE_DASH = 8;
+
+class Cli {
+    private CommandLine* h;
+
+    // A null h means memory ran out; check ok().
+    public Cli(String program, String description, String version) {
+        this.h = cli_new(program.c_str(), description.c_str(), version.c_str());
+    }
+
+    public bool ok() {
+        return this.h != null;
+    }
+
+    // The status codes are CLI_OK, CLI_ERR_MEMORY, CLI_ERR_REGISTER and
+    // CLI_ERR_PARSE. shortName and longName may be null or "" for none.
+    // type is CLI_SWITCH, CLI_COUNTER, CLI_STRING or CLI_NUMBER; flags is
+    // an or of CLI_F_*; action is CLI_ACTION_NONE/HELP/VERSION.
+    public int add_full(String name, String shortName, String longName,
+            String description, int type, int flags, String defaultValue,
+            int action) {
+        if (this.h == null) {
+            return CLI_ERR_MEMORY;
+        }
+        int sc = 0;
+        if (shortName != null && str::len(shortName) > 0) {
+            sc = str::char_at(shortName, 0);
+        }
+        String ln = "";
+        if (longName != null) {
+            ln = longName;
+        }
+        String desc = "";
+        if (description != null) {
+            desc = description;
+        }
+        String dv = "";
+        int hasDefault = 0;
+        if (defaultValue != null) {
+            dv = defaultValue;
+            hasDefault = 1;
+        }
+        return cli_add_option_c(this.h, name.c_str(), sc, ln.c_str(),
+            desc.c_str(), type, flags, hasDefault, dv.c_str(), action);
+    }
+
+    public int add_switch(String name, String shortName, String longName,
+            String description) {
+        return this.add_full(name, shortName, longName, description,
+            CLI_SWITCH, 0, null, CLI_ACTION_NONE);
+    }
+
+    public int add_counter(String name, String shortName, String longName,
+            String description) {
+        return this.add_full(name, shortName, longName, description,
+            CLI_COUNTER, 0, null, CLI_ACTION_NONE);
+    }
+
+    public int add_string(String name, String shortName, String longName,
+            String description) {
+        return this.add_full(name, shortName, longName, description,
+            CLI_STRING, 0, null, CLI_ACTION_NONE);
+    }
+
+    // The same with a default value: provided() stays false and value()
+    // returns defaultValue until the option is given.
+    public int add_string(String name, String shortName, String longName,
+            String description, String defaultValue) {
+        return this.add_full(name, shortName, longName, description,
+            CLI_STRING, 0, defaultValue, CLI_ACTION_NONE);
+    }
+
+    public int add_number(String name, String shortName, String longName,
+            String description) {
+        return this.add_full(name, shortName, longName, description,
+            CLI_NUMBER, 0, null, CLI_ACTION_NONE);
+    }
+
+    // After a parse, action() is CLI_ACTION_HELP or CLI_ACTION_VERSION when
+    // one of these was given; the program then prints help_text() or
+    // version_text().
+    public int add_help(String shortName, String longName) {
+        return this.add_full("help", shortName, longName, "show this help",
+            CLI_SWITCH, 0, null, CLI_ACTION_HELP);
+    }
+
+    public int add_version(String shortName, String longName) {
+        return this.add_full("version", shortName, longName,
+            "show the version", CLI_SWITCH, 0, null, CLI_ACTION_VERSION);
+    }
+
+    public int add_positional(String name, String description, bool required,
+            bool list) {
+        if (this.h == null) {
+            return CLI_ERR_MEMORY;
+        }
+        int r = 0;
+        int l = 0;
+        if (required) {
+            r = 1;
+        }
+        if (list) {
+            l = 1;
+        }
+        return cli_add_positional_c(this.h, name.c_str(), description.c_str(), r, l);
+    }
+
+    // args is main's argument array; args[0] is the program name.
+    public int parse(String[] args) {
+        if (this.h == null) {
+            return CLI_ERR_MEMORY;
+        }
+        CliArgs* a = cliargs_new();
+        if (a == null) {
+            return CLI_ERR_MEMORY;
+        }
+        for (int i = 0; i < args.length; i = i + 1) {
+            if (cliargs_add(a, args[i].c_str()) != 0) {
+                cliargs_free(a);
+                return CLI_ERR_MEMORY;
+            }
+        }
+        int st = cli_parse_args(this.h, a);
+        cliargs_free(a);
+        return st;
+    }
+
+    public String error() {
+        if (this.h == null) {
+            return "out of memory";
+        }
+        return String.from_c(cli_error(this.h));
+    }
+
+    public bool provided(String name) {
+        return this.h != null && cli_was_provided(this.h, name.c_str()) != 0;
+    }
+
+    public int count(String name) {
+        if (this.h == null) {
+            return 0;
+        }
+        return (int)cli_count(this.h, name.c_str());
+    }
+
+    // The last value, the default when not given, or null.
+    public String value(String name) {
+        if (this.h == null) {
+            return null;
+        }
+        return String.from_c(cli_value(this.h, name.c_str()));
+    }
+
+    public int value_count(String name) {
+        if (this.h == null) {
+            return 0;
+        }
+        return (int)cli_value_count(this.h, name.c_str());
+    }
+
+    public String value_at(String name, int i) {
+        if (this.h == null || i < 0) {
+            return null;
+        }
+        return String.from_c(cli_value_at(this.h, name.c_str(), (unsigned long)i));
+    }
+
+    // The last value of a number option, or dflt when there is none.
+    public long long number(String name, long long dflt) {
+        long long v = 0;
+        if (this.h == null || cli_number(this.h, name.c_str(), ref v) == 0) {
+            return dflt;
+        }
+        return v;
+    }
+
+    public int positional_count() {
+        if (this.h == null) {
+            return 0;
+        }
+        return (int)cli_positional_count(this.h);
+    }
+
+    public String positional_at(int i) {
+        if (this.h == null || i < 0) {
+            return null;
+        }
+        return String.from_c(cli_positional_at(this.h, (unsigned long)i));
+    }
+
+    // Option occurrences in command-line order, actions excluded.
+    public int event_count() {
+        if (this.h == null) {
+            return 0;
+        }
+        return (int)cli_event_count(this.h);
+    }
+
+    public String event_name(int i) {
+        if (this.h == null || i < 0) {
+            return null;
+        }
+        return String.from_c(cli_event_name_at(this.h, (unsigned long)i));
+    }
+
+    public String event_value(int i) {
+        if (this.h == null || i < 0) {
+            return null;
+        }
+        return String.from_c(cli_event_value_at(this.h, (unsigned long)i));
+    }
+
+    public int action() {
+        if (this.h == null) {
+            return CLI_ACTION_NONE;
+        }
+        return cli_action(this.h);
+    }
+
+    public String help_text() {
+        return this.text(true);
+    }
+
+    public String version_text() {
+        return this.text(false);
+    }
+
+    private String text(bool help) {
+        if (this.h == null) {
+            return null;
+        }
+        CliText* t = null;
+        if (help) {
+            t = cli_help_handle(this.h);
+        } else {
+            t = cli_version_handle(this.h);
+        }
+        String s = String.from_c(clitext_c(t));
+        clitext_free(t);
+        return s;
+    }
+
+    // Safe to call twice; also done by the finalizer.
+    public void close() {
+        if (this.h != null) {
+            cli_free(this.h);
+            this.h = null;
+        }
+    }
+
+    public void finalize() {
+        this.close();
+    }
+}
+
+#endif

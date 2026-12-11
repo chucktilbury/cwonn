@@ -1,0 +1,33 @@
+/*
+ * rng.cwh - deterministic xorshift32 generator.
+ *
+ * Author:  Copilot App
+ * Date:    2026-12-11
+ * Related: rng.cwo, docs/spec.md section 7a.
+ *
+ * Integer only and portable to a small MCU. The stdlib has no RNG; all
+ * randomness in topology, initialization and learning comes from here so a
+ * seed reproduces a run bit for bit. A zero seed is mapped to a fixed
+ * nonzero state (xorshift32 never leaves zero).
+ *
+ * Change list:
+ *   2026-12-11 Copilot App: first version.
+ */
+#ifndef CWONN_RNG_CWH
+#define CWONN_RNG_CWH
+
+class Rng {
+public:
+    uint32 state;
+
+    Rng(uint32 seed);
+    void seed(uint32 s);
+    uint32 next();
+    // Uniform integer in 0..n-1 (n > 0); modulo bias is ignored.
+    int below(int n);
+    // Uniform integer in lo..hi inclusive.
+    int range(int lo, int hi);
+    // True with probability 1/n.
+    bool one_in(int n);
+}
+#endif

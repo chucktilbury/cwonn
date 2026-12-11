@@ -1,0 +1,125 @@
+// Spec test plan items 1-3: hand-wired AND, single pulse (forward, no echo,
+// dies), and a stream of pulses K ticks apart equals isolated pulses.
+#include <cwo/io.cwh>
+#include "check.cwh"
+#include "sim.cwh"
+#include "topo.cwh"
+#include "task.cwh"
+
+// Run one case alone until the wave dies; the fire log stays in sim.
+void run_alone(Sim sim, int a, int b, int op) {
+    int[] cells = new int[4];
+    task::encode(sim.net, a, b, op, cells);
+    sim.reset();
+    sim.inject(cells, 4);
+    int guard = 0;
+    while (sim.curN > 0 && guard < 200) {
+        sim.step();
+        guard = guard + 1;
+    }
+}
+
+// Output firings (tick * 2 + rail) tallied into counts.
+void tally(Sim sim, int shift, int[] counts) {
+    for (int i = 0; i < sim.outLogN; i = i + 1) {
+        int slot = (sim.outTick[i] + shift) * 2 + sim.outRail[i];
+        counts[slot] = counts[slot] + 1;
+    }
+}
+
+// Stream of all cases of cs, k ticks apart, against the isolated runs.
+int stream_mismatches(Net net, Cases cs, int k) {
+    Sim sim = new Sim(net);
+    int[] want = new int[4096];
+    for (int i = 0; i < cs.n; i = i + 1) {
+        run_alone(sim, cs.a[i], cs.b[i], cs.op[i]);
+        tally(sim, i * k, want);
+    }
+    int[] cells = new int[4];
+    sim.reset();
+    for (int i = 0; i < cs.n; i = i + 1) {
+        task::encode(net, cs.a[i], cs.b[i], cs.op[i], cells);
+        sim.inject(cells, 4);
+        for (int t = 0; t < k; t = t + 1) {
+            sim.step();
+        }
+    }
+    int guard = 0;
+    while (sim.curN > 0 && guard < 200) {
+        sim.step();
+        guard = guard + 1;
+    }
+    int[] got = new int[4096];
+    tally(sim, 0, got);
+    int bad = 0;
+    for (int i = 0; i < 4096; i = i + 1) {
+        if (got[i] != want[i]) {
+            bad = bad + 1;
+        }
+    }
+    return bad;
+}
+
+int main(String[] args) {
+    Spec sp = new Spec();
+    Net net = topo::hand_and(sp);
+    Sim sim = new Sim(net);
+
+    // Item 1: hand-wired AND gives the right output for all four cases.
+    Cases cs = task::exhaustive(OP_AND);
+    int[] per = new int[cs.n];
+    int s = task::score(sim, cs, 50, per);
+    chk::int_eq("hand AND score", s, 4);
+    for (int i = 0; i < cs.n; i = i + 1) {
+        chk::int_eq(f"hand AND case {i}", per[i], cs.a[i] & cs.b[i]);
+    }
+
+    // Item 2: single pulse goes forward, does not echo, dies at the output.
+    sim.logActivity = true;
+    run_alone(sim, 1, 1, OP_AND);
+    chk::int_eq("pulse activity length", sim.actLogN, 4);
+    chk::int_eq("activity at injection", sim.actLog[0], 4);
+    chk::int_eq("activity at relays", sim.actLog[1], 2);
+    chk::int_eq("activity at output", sim.actLog[2], 1);
+    chk::int_eq("activity dies", sim.actLog[3], 0);
+    chk::int_eq("output fires once", sim.outLogN, 1);
+    chk::int_eq("output rail", sim.outRail[0], 1);
+    chk::int_eq("output tick", sim.outTick[0], 2);
+    // Keep stepping: nothing wakes up again (no spontaneous firing).
+    for (int i = 0; i < 20; i = i + 1) {
+        chk::int_eq("silence", sim.step(), 0);
+    }
+    chk::int_eq("still one output", sim.outLogN, 1);
+    sim.logActivity = false;
+
+    // Refractory: a cell cannot fire again for N ticks after being active.
+    int[] one = new int[1];
+    one[0] = net.inCells[1];
+    sim.reset();
+    sim.inject(one, 1);
+    one[0] = net.inCells[1];
+    sim.step();
+    chk::is_true("relay active", sim.is_active(9));
+    sim.inject(one, 1);
+    sim.step();
+    chk::int_eq("relay refractory", sim.refractory_of(9), 2);
+    chk::is_true("relay blocked while refractory", !sim.is_active(9));
+    sim.step();
+    sim.inject(one, 1);
+    sim.step();
+    chk::is_true("relay blocked at N-1 ticks", !sim.is_active(9));
+    sim.step();
+    sim.inject(one, 1);
+    sim.step();
+    chk::is_true("relay fires again after N ticks", sim.is_active(9));
+
+    // Item 3: pulses K ticks apart behave as isolated pulses (K >= N + 2).
+    Cases all = task::exhaustive(OP_AND);
+    all.append(task::exhaustive(OP_AND));
+    chk::int_eq("stream K=4", stream_mismatches(net, all, 4), 0);
+    chk::int_eq("stream K=5", stream_mismatches(net, all, 5), 0);
+    // K < N + 2 violates the spec rule: refractory cells swallow pulses.
+    chk::is_true("stream K=3 interferes",
+        stream_mismatches(net, all, 3) > 0);
+    return chk::finish();
+}

@@ -1,0 +1,244 @@
+/*
+ * sim.cwo - implementation of sim.cwh.
+ *
+ * Author:  Copilot App
+ * Date:    2026-12-11
+ * Related: sim.cwh.
+ *
+ * Change list:
+ *   2026-12-11 Copilot App: first version.
+ */
+#include "sim.cwh"
+
+Sim::Sim(Net net) {
+    int n = net.nCells;
+    int m = net.nEdges;
+    this.net = net;
+    this.cur = new int[n];
+    this.nxt = new int[n];
+    this.touched = new int[n];
+    this.refList = new int[n];
+    this.act = new uint8[n];
+    this.refr = new int[n];
+    this.acc = new int16[n];
+    this.mark = new uint8[n];
+    this.latch = new uint8[NUM_OUTPUTS];
+    this.outTick = new int[256];
+    this.outRail = new int[256];
+    this.actLog = new int[256];
+    this.edgeStamp = new int[m];
+    this.cellStamp = new int[n];
+    this.firedEdges = new int[m];
+    this.firedCells = new int[n];
+    this.stamp = 1;
+}
+
+// Clear all trial state. Side effect: the fire log and activity log are
+// emptied; the tracked-fired lists are not (see clear_fired).
+void Sim::reset() {
+    int n = this.net.nCells;
+    for (int i = 0; i < n; i = i + 1) {
+        this.act[i] = 0;
+        this.refr[i] = 0;
+        this.acc[i] = 0;
+        this.mark[i] = 0;
+    }
+    for (int r = 0; r < NUM_OUTPUTS; r = r + 1) {
+        this.latch[r] = 0;
+    }
+    this.curN = 0;
+    this.touchN = 0;
+    this.refN = 0;
+    this.tick = 0;
+    this.outLogN = 0;
+    this.actLogN = 0;
+}
+
+// Start a new collection of fired edges and cells.
+void Sim::clear_fired() {
+    this.stamp = this.stamp + 1;
+    this.firedEdgeN = 0;
+    this.firedCellN = 0;
+}
+
+void Sim::note_edge(int e) {
+    if (this.edgeStamp[e] != this.stamp) {
+        this.edgeStamp[e] = this.stamp;
+        this.firedEdges[this.firedEdgeN] = e;
+        this.firedEdgeN = this.firedEdgeN + 1;
+    }
+    this.net.used[e] = 1;
+}
+
+void Sim::note_cell(int c) {
+    if (this.cellStamp[c] != this.stamp) {
+        this.cellStamp[c] = this.stamp;
+        this.firedCells[this.firedCellN] = c;
+        this.firedCellN = this.firedCellN + 1;
+    }
+}
+
+void Sim::log_out(int rail) {
+    if (this.outLogN == this.outTick.length) {
+        int cap = this.outLogN * 2;
+        int[] nt = new int[cap];
+        int[] nr = new int[cap];
+        for (int i = 0; i < this.outLogN; i = i + 1) {
+            nt[i] = this.outTick[i];
+            nr[i] = this.outRail[i];
+        }
+        this.outTick = nt;
+        this.outRail = nr;
+    }
+    this.outTick[this.outLogN] = this.tick;
+    this.outRail[this.outLogN] = rail;
+    this.outLogN = this.outLogN + 1;
+}
+
+void Sim::log_act() {
+    if (this.actLogN == this.actLog.length) {
+        int[] na = new int[this.actLogN * 2];
+        for (int i = 0; i < this.actLogN; i = i + 1) {
+            na[i] = this.actLog[i];
+        }
+        this.actLog = na;
+    }
+    this.actLog[this.actLogN] = this.curN;
+    this.actLogN = this.actLogN + 1;
+}
+
+// Input injection: the cells fire at the current tick and are active for
+// the next step. An already active cell is not added twice.
+void Sim::inject(int[] cells, int count) {
+    for (int i = 0; i < count; i = i + 1) {
+        int c = cells[i];
+        if (this.act[c] == 0) {
+            this.act[c] = 1;
+            this.cur[this.curN] = c;
+            this.curN = this.curN + 1;
+            if (this.track) {
+                this.note_cell(c);
+            }
+        }
+    }
+    if (this.logActivity) {
+        this.log_act();
+    }
+}
+
+int Sim::step() {
+    Net net = this.net;
+    int accLim = net.spec.accLimit;
+    // 1. deliver
+    this.touchN = 0;
+    for (int i = 0; i < this.curN; i = i + 1) {
+        int c = this.cur[i];
+        int hi = net.outStart[c + 1];
+        for (int k = net.outStart[c]; k < hi; k = k + 1) {
+            int e = net.outEdges[k];
+            int d = net.edst[e];
+            this.acc[d] = sat::add_acc(this.acc[d], (int)net.w[e], accLim);
+            if (this.mark[d] == 0) {
+                this.mark[d] = 1;
+                this.touched[this.touchN] = d;
+                this.touchN = this.touchN + 1;
+            }
+            if (this.track) {
+                this.note_edge(e);
+            }
+        }
+    }
+    this.tick = this.tick + 1;
+    // 2. threshold test of touched cells
+    int nxtN = 0;
+    for (int i = 0; i < this.touchN; i = i + 1) {
+        int d = this.touched[i];
+        this.mark[d] = 0;
+        int kind = (int)net.kind[d];
+        if (kind != KIND_INPUT && this.act[d] == 0 && this.refr[d] == 0
+                && (int)this.acc[d] > (int)net.thr[d]) {
+            this.nxt[nxtN] = d;
+            nxtN = nxtN + 1;
+        }
+        this.acc[d] = 0;
+    }
+    // 3. refractory countdown, retire old active cells, activate new ones
+    int keep = 0;
+    for (int i = 0; i < this.refN; i = i + 1) {
+        int c = this.refList[i];
+        this.refr[c] = this.refr[c] - 1;
+        if (this.refr[c] > 0) {
+            this.refList[keep] = c;
+            keep = keep + 1;
+        }
+    }
+    this.refN = keep;
+    int n = net.spec.refractory;
+    for (int i = 0; i < this.curN; i = i + 1) {
+        int c = this.cur[i];
+        this.act[c] = 0;
+        if (n > 0) {
+            this.refr[c] = n;
+            this.refList[this.refN] = c;
+            this.refN = this.refN + 1;
+        }
+    }
+    for (int i = 0; i < nxtN; i = i + 1) {
+        int c = this.nxt[i];
+        this.cur[i] = c;
+        this.act[c] = 1;
+        if (this.track) {
+            this.note_cell(c);
+        }
+        if ((int)net.kind[c] == KIND_OUTPUT) {
+            int rail = c == net.outCells[1] ? 1 : 0;
+            this.latch[rail] = 1;
+            this.log_out(rail);
+        }
+    }
+    this.curN = nxtN;
+    if (this.logActivity) {
+        this.log_act();
+    }
+    return nxtN;
+}
+
+int Sim::result() {
+    if (this.latch[0] == 1 && this.latch[1] == 0) {
+        return 0;
+    }
+    if (this.latch[0] == 0 && this.latch[1] == 1) {
+        return 1;
+    }
+    return -1;
+}
+
+// One trial: inject the cells at tick 0 and step until exactly one rail is
+// latched (END_VALID), the activity count is 0 (END_DIED) or the tick
+// budget is reached (END_BUDGET). Returns result(); -1 means no valid
+// output. Latches are cleared by the next reset().
+int Sim::run_case(int[] cells, int count, int budget) {
+    this.reset();
+    this.inject(cells, count);
+    this.endReason = END_BUDGET;
+    while (this.tick < budget) {
+        this.step();
+        if (this.result() >= 0) {
+            this.endReason = END_VALID;
+            break;
+        }
+        if (this.curN == 0) {
+            this.endReason = END_DIED;
+            break;
+        }
+    }
+    return this.result();
+}
+
+bool Sim::is_active(int cell) {
+    return this.act[cell] == 1;
+}
+
+int Sim::refractory_of(int cell) {
+    return this.refr[cell];
+}

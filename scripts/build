@@ -1,0 +1,31 @@
+#!/bin/sh
+# Build and test cwonn with the installed cwoagc (never raw cmake by hand).
+#   scripts/build           build build/cwonn
+#   scripts/build check     build, then run the tests
+#   scripts/build clean     remove build/
+# Environment: CWOAGC (driver, default: cwoagc from PATH or
+# $HOME/opt/cwoagc/bin), CWO_CC (C compiler, default clang).
+set -e
+root=$(cd "$(dirname "$0")/.." && pwd)
+bindir=${CWOAGC_BIN:-$HOME/opt/cwoagc/bin}
+if [ -z "$CWOAGC" ]; then
+    if command -v cwoagc >/dev/null 2>&1; then
+        CWOAGC=$(command -v cwoagc)
+    else
+        CWOAGC=$bindir/cwoagc
+    fi
+fi
+CWO_CC=${CWO_CC:-clang}
+build=$root/build
+case "${1:-}" in
+clean)
+    rm -rf "$build"
+    exit 0
+    ;;
+esac
+cmake -S "$root" -B "$build" -DCWOAGC="$CWOAGC" \
+    -DCWO_CC="$(command -v "$CWO_CC")" > /dev/null
+cmake --build "$build"
+if [ "${1:-}" = check ]; then
+    cmake --build "$build" --target check
+fi

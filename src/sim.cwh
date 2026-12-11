@@ -1,0 +1,94 @@
+/*
+ * sim.cwh - synchronous tick dynamics written as an event queue.
+ *
+ * Author:  Copilot App
+ * Date:    2026-12-11
+ * Related: sim.cwo, net.cwh, task.cwh (cases), trace.cwh (logging).
+ *
+ * Sim owns the per-trial state of a Net (active flag, refractory counter,
+ * accumulator, output latches). Only cells that fired are visited: each
+ * tick the list of active cells delivers its edge weights to the targets,
+ * and only touched targets are tested against their threshold. Nothing
+ * fires spontaneously. Waves of different injections share the same
+ * queue and do not interact except through the weights.
+ *
+ * One tick (step):
+ *   1. every active cell adds its out-edge weights to its targets
+ *      (saturating int16 accumulator);
+ *   2. a touched cell fires if it is not input, not active, refractory 0
+ *      and accumulator > threshold;
+ *   3. accumulators are cleared, refractory counters count down, cells that
+ *      were active become inactive with refractory = N, new firers become
+ *      active.
+ * Output cells latch their first firing (one latch per rail).
+ *
+ * Change list:
+ *   2026-12-11 Copilot App: first version.
+ */
+#ifndef CWONN_SIM_CWH
+#define CWONN_SIM_CWH
+#include "net.cwh"
+
+enum TrialEnd {
+    END_VALID = 0,
+    END_DIED = 1,
+    END_BUDGET = 2
+};
+
+class Sim {
+public:
+    Net net;
+    int tick;
+    int curN;           // active cells = current activity count
+    int[] cur;          // active cells
+    uint8[] latch;      // NUM_OUTPUTS output latches
+    int endReason;      // TrialEnd of the last run_case
+    // fire log of output cells (every firing, latched or not)
+    int outLogN;
+    int[] outTick;
+    int[] outRail;
+    // per-tick activity counts of the last trial (when logActivity)
+    bool logActivity;
+    int actLogN;
+    int[] actLog;
+    // edges/cells that fired since clear_fired (when track)
+    bool track;
+    int firedEdgeN;
+    int[] firedEdges;
+    int firedCellN;
+    int[] firedCells;
+
+    Sim(Net net);
+    void reset();
+    void clear_fired();
+    // Make the given cells fire now (input injection).
+    void inject(int[] cells, int count);
+    // Advance one tick; returns the new activity count.
+    int step();
+    // The latched result bit: 0 or 1 when exactly one rail latched, else -1.
+    int result();
+    // Reset, inject, run until valid output, no activity or the budget.
+    int run_case(int[] cells, int count, int budget);
+    bool is_active(int cell);
+    int refractory_of(int cell);
+
+private:
+    uint8[] act;
+    int[] refr;
+    int16[] acc;
+    uint8[] mark;
+    int[] touched;
+    int touchN;
+    int[] nxt;
+    int[] refList;
+    int refN;
+    int[] edgeStamp;
+    int[] cellStamp;
+    int stamp;
+
+    void log_out(int rail);
+    void log_act();
+    void note_edge(int e);
+    void note_cell(int c);
+}
+#endif

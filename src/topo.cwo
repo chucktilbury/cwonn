@@ -1,0 +1,276 @@
+/*
+ * topo.cwo - implementation of topo.cwh.
+ *
+ * Author:  Copilot App
+ * Date:    2026-12-11
+ * Related: topo.cwh.
+ *
+ * Change list:
+ *   2026-12-11 Copilot App: first version.
+ */
+#include <cwo/exceptions.cwh>
+#include "topo.cwh"
+
+// Add an edge unless it exists or is a self loop.
+void try_edge(Net net, int src, int dst, int weight) {
+    if (src != dst && !net.has_edge(src, dst)) {
+        net.add_edge(src, dst, weight);
+    }
+}
+
+// Add a forward edge with a weight from the forward range.
+void fwd_edge(Net net, Rng rng, int src, int dst) {
+    Spec s = net.spec;
+    try_edge(net, src, dst, rng.range(s.fwdLo, s.fwdHi));
+}
+
+void oth_edge(Net net, Rng rng, int src, int dst) {
+    Spec s = net.spec;
+    try_edge(net, src, dst, rng.range(s.othLo, s.othHi));
+}
+
+// First source offset of the forward window for target position p.
+// A hex-like window is shifted by half a cell on odd positions.
+int window_lo(int center, int size, int hex, int parity) {
+    int lo = center - size / 2;
+    if (hex == 1 && parity == 1) {
+        lo = lo + 1;
+    }
+    return lo;
+}
+
+// Wire each spare cell weakly (weights -4..4) to and from random grid cells.
+void add_spares(Net net, Rng rng, int gridN) {
+    Spec s = net.spec;
+    for (int i = 0; i < s.spare; i = i + 1) {
+        int sp = gridN + i;
+        net.kind[sp] = (uint8)KIND_SPARE;
+        for (int k = 0; k < 2; k = k + 1) {
+            int a = rng.below(gridN);
+            int b = rng.below(gridN);
+            try_edge(net, a, sp, rng.range(-4, 4));
+            if ((int)net.kind[b] != KIND_INPUT) {
+                try_edge(net, sp, b, rng.range(-4, 4));
+            }
+        }
+    }
+}
+
+// Random long-range edges that skip at least one column/layer.
+void add_shortcuts(Net net, Rng rng, int gridN) {
+    int made = 0;
+    int tries = 0;
+    while (made < net.spec.shortcuts && tries < 1000 * (net.spec.shortcuts + 1)) {
+        tries = tries + 1;
+        int a = rng.below(gridN);
+        int b = rng.below(gridN);
+        if (topo::column_of(net, a) + 2 <= topo::column_of(net, b)
+                && (int)net.kind[b] != KIND_INPUT
+                && !net.has_edge(a, b)) {
+            oth_edge(net, rng, a, b);
+            made = made + 1;
+        }
+    }
+}
+
+Net topo::build(Spec spec, uint32 seed) {
+    if (spec.topoKind == TOPO_TAPERED) {
+        return build_tapered(spec, seed);
+    }
+    return build_flat(spec, seed);
+}
+
+Net topo::build_flat(Spec spec, uint32 seed) {
+    int rows = spec.rows;
+    int cols = spec.cols;
+    if (rows < NUM_INPUTS || cols < 3) {
+        throw new ArgumentException("flat grid needs rows >= 8, cols >= 3");
+    }
+    Rng rng = new Rng(seed);
+    Net net = new Net(spec, seed);
+    int gridN = rows * cols;
+    net.init_cells(gridN + spec.spare);
+    int first = (rows - NUM_INPUTS) / 2;
+    for (int i = 0; i < NUM_INPUTS; i = i + 1) {
+        net.inCells[i] = first + i;
+        net.kind[first + i] = (uint8)KIND_INPUT;
+    }
+    for (int i = 0; i < NUM_OUTPUTS; i = i + 1) {
+        int c = (cols - 1) * rows + rows / 2 - 1 + i;
+        net.outCells[i] = c;
+        net.kind[c] = (uint8)KIND_OUTPUT;
+    }
+    for (int x = 1; x < cols; x = x + 1) {
+        for (int y = 0; y < rows; y = y + 1) {
+            int t = x * rows + y;
+            int lo = window_lo(y, 2 * spec.radius + 1, spec.hex, x % 2);
+            int hi = lo + 2 * spec.radius;
+            if (spec.hex == 1) {
+                hi = hi - 1;
+            }
+            for (int sy = lo; sy <= hi; sy = sy + 1) {
+                if (sy >= 0 && sy < rows) {
+                    fwd_edge(net, rng, (x - 1) * rows + sy, t);
+                }
+            }
+            for (int k = 0; k < spec.lateral; k = k + 1) {
+                int sx = x;
+                int sy = y;
+                if (k == 0) {
+                    sy = y - 1;
+                } else if (k == 1) {
+                    sy = y + 1;
+                } else {
+                    sx = x + 1;
+                }
+                if (sx < cols && sy >= 0 && sy < rows) {
+                    oth_edge(net, rng, sx * rows + sy, t);
+                }
+            }
+        }
+    }
+    add_shortcuts(net, rng, gridN);
+    add_spares(net, rng, gridN);
+    net.build_index();
+    return net;
+}
+
+Net topo::build_tapered(Spec spec, uint32 seed) {
+    int[] ly = spec.layers;
+    if (ly[0] != NUM_INPUTS || ly[4] != NUM_OUTPUTS) {
+        throw new ArgumentException("tapered layers must start at 8, end at 2");
+    }
+    Rng rng = new Rng(seed);
+    Net net = new Net(spec, seed);
+    int[] base = new int[6];
+    for (int l = 0; l < 5; l = l + 1) {
+        base[l + 1] = base[l] + ly[l];
+    }
+    int gridN = base[5];
+    net.init_cells(gridN + spec.spare);
+    for (int i = 0; i < NUM_INPUTS; i = i + 1) {
+        net.inCells[i] = i;
+        net.kind[i] = (uint8)KIND_INPUT;
+    }
+    for (int i = 0; i < NUM_OUTPUTS; i = i + 1) {
+        net.outCells[i] = base[4] + i;
+        net.kind[base[4] + i] = (uint8)KIND_OUTPUT;
+    }
+    for (int l = 1; l < 5; l = l + 1) {
+        int m = ly[l];
+        int n = ly[l - 1];
+        int wsz = spec.window < n ? spec.window : n;
+        for (int p = 0; p < m; p = p + 1) {
+            int t = base[l] + p;
+            int center = 0;
+            if (m > 1) {
+                center = (2 * p * (n - 1) + (m - 1)) / (2 * (m - 1));
+            }
+            int lo = window_lo(center, wsz, spec.hex, p % 2);
+            int hi = lo + wsz - 1;
+            if (spec.hex == 1) {
+                hi = hi - 1;
+            }
+            for (int sp = lo; sp <= hi; sp = sp + 1) {
+                if (sp >= 0 && sp < n) {
+                    fwd_edge(net, rng, base[l - 1] + sp, t);
+                }
+            }
+            for (int k = 0; k < spec.lateral; k = k + 1) {
+                int sl = l;
+                int sp = p;
+                if (k == 0) {
+                    sp = p - 1;
+                } else if (k == 1) {
+                    sp = p + 1;
+                } else if (l < 4) {
+                    sl = l + 1;
+                    sp = (p * ly[l + 1]) / m;
+                } else {
+                    sp = -1;
+                }
+                if (sp >= 0 && sp < ly[sl]) {
+                    oth_edge(net, rng, base[sl] + sp, t);
+                }
+            }
+        }
+    }
+    add_shortcuts(net, rng, gridN);
+    add_spares(net, rng, gridN);
+    net.build_index();
+    return net;
+}
+
+// Cells: 0..7 inputs, 8..11 relays (A0 A1 B0 B1), 12 and 13 outputs.
+// Relays pass a pulse on at once (weight 100 > threshold 50). Rail 1 needs
+// both A1 and B1 (30 + 30 > 50); rail 0 fires on A0 or B0 (60 > 50).
+Net topo::hand_and(Spec spec) {
+    Net net = new Net(spec, 0);
+    net.init_cells(14);
+    for (int i = 0; i < NUM_INPUTS; i = i + 1) {
+        net.inCells[i] = i;
+        net.kind[i] = (uint8)KIND_INPUT;
+    }
+    net.outCells[0] = 12;
+    net.outCells[1] = 13;
+    net.kind[12] = (uint8)KIND_OUTPUT;
+    net.kind[13] = (uint8)KIND_OUTPUT;
+    for (int r = 0; r < 4; r = r + 1) {
+        net.thr[8 + r] = 50;
+        net.add_edge(r, 8 + r, 100);
+    }
+    net.thr[12] = 50;
+    net.thr[13] = 50;
+    net.add_edge(8, 12, 60);
+    net.add_edge(10, 12, 60);
+    net.add_edge(9, 13, 30);
+    net.add_edge(11, 13, 30);
+    net.build_index();
+    return net;
+}
+
+// Display column (flat) or layer (tapered) of a cell; -1 for spare cells.
+int topo::column_of(Net net, int cell) {
+    Spec s = net.spec;
+    if (cell >= topo::grid_cells(net)) {
+        return -1;
+    }
+    if (s.topoKind == TOPO_FLAT) {
+        return cell / s.rows;
+    }
+    int l = 0;
+    int acc = s.layers[0];
+    while (cell >= acc) {
+        l = l + 1;
+        acc = acc + s.layers[l];
+    }
+    return l;
+}
+
+int topo::row_of(Net net, int cell) {
+    Spec s = net.spec;
+    if (cell >= topo::grid_cells(net)) {
+        return -1;
+    }
+    if (s.topoKind == TOPO_FLAT) {
+        return cell % s.rows;
+    }
+    int l = topo::column_of(net, cell);
+    int base = 0;
+    for (int i = 0; i < l; i = i + 1) {
+        base = base + s.layers[i];
+    }
+    return cell - base;
+}
+
+int topo::grid_cells(Net net) {
+    Spec s = net.spec;
+    if (s.topoKind == TOPO_FLAT) {
+        return s.rows * s.cols;
+    }
+    int n = 0;
+    for (int i = 0; i < 5; i = i + 1) {
+        n = n + s.layers[i];
+    }
+    return n;
+}

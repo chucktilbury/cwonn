@@ -1,0 +1,126 @@
+/*
+ * task.cwo - implementation of task.cwh.
+ *
+ * Author:  Copilot App
+ * Date:    2026-12-11
+ * Related: task.cwh.
+ *
+ * Change list:
+ *   2026-12-11 Copilot App: first version.
+ */
+#include "task.cwh"
+
+Cases::Cases() {
+    this.a = new int[16];
+    this.b = new int[16];
+    this.op = new int[16];
+    this.expect = new int[16];
+}
+
+void Cases::add(int a, int b, int op) {
+    if (this.n == this.a.length) {
+        int cap = this.n * 2;
+        int[] na = new int[cap];
+        int[] nb = new int[cap];
+        int[] no = new int[cap];
+        int[] ne = new int[cap];
+        for (int i = 0; i < this.n; i = i + 1) {
+            na[i] = this.a[i];
+            nb[i] = this.b[i];
+            no[i] = this.op[i];
+            ne[i] = this.expect[i];
+        }
+        this.a = na;
+        this.b = nb;
+        this.op = no;
+        this.expect = ne;
+    }
+    this.a[this.n] = a;
+    this.b[this.n] = b;
+    this.op[this.n] = op;
+    this.expect[this.n] = task::expected(op, a, b);
+    this.n = this.n + 1;
+}
+
+void Cases::append(Cases other) {
+    for (int i = 0; i < other.n; i = i + 1) {
+        this.add(other.a[i], other.b[i], other.op[i]);
+    }
+}
+
+int task::expected(int op, int a, int b) {
+    if (op == OP_AND) {
+        return a & b;
+    }
+    if (op == OP_OR) {
+        return a | b;
+    }
+    if (op == OP_XOR) {
+        return a ^ b;
+    }
+    return 1 - a;
+}
+
+int task::encode(Net net, int a, int b, int op, int[] cells) {
+    cells[0] = net.inCells[a];
+    cells[1] = net.inCells[2 + b];
+    cells[2] = net.inCells[4 + ((op >> 1) & 1)];
+    cells[3] = net.inCells[6 + (op & 1)];
+    return 4;
+}
+
+Cases task::exhaustive(int op) {
+    Cases cs = new Cases();
+    for (int a = 0; a < 2; a = a + 1) {
+        for (int b = 0; b < 2; b = b + 1) {
+            cs.add(a, b, op);
+        }
+    }
+    return cs;
+}
+
+Cases task::all_ops() {
+    Cases cs = new Cases();
+    for (int op = 0; op < 4; op = op + 1) {
+        cs.append(task::exhaustive(op));
+    }
+    return cs;
+}
+
+String task::op_name(int op) {
+    if (op == OP_AND) {
+        return "and";
+    }
+    if (op == OP_OR) {
+        return "or";
+    }
+    if (op == OP_XOR) {
+        return "xor";
+    }
+    return "not";
+}
+
+int task::parse_op(String name) {
+    for (int op = 0; op < 4; op = op + 1) {
+        if (task::op_name(op).equals(name)) {
+            return op;
+        }
+    }
+    return -1;
+}
+
+int task::score(Sim sim, Cases cs, int budget, int[] perCase) {
+    int[] cells = new int[4];
+    int right = 0;
+    for (int i = 0; i < cs.n; i = i + 1) {
+        task::encode(sim.net, cs.a[i], cs.b[i], cs.op[i], cells);
+        int r = sim.run_case(cells, 4, budget);
+        if (perCase != null) {
+            perCase[i] = r;
+        }
+        if (r == cs.expect[i]) {
+            right = right + 1;
+        }
+    }
+    return right;
+}

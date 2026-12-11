@@ -1,0 +1,31 @@
+/*
+ * satmath.cwh - saturating integer helpers.
+ *
+ * Author:  Copilot App
+ * Date:    2026-12-11
+ * Related: satmath.cwo, docs/spec.md section 7a.
+ *
+ * Signed overflow raises OverflowException in Cwo, so every weight,
+ * threshold and accumulator update goes through these helpers. They work
+ * in int (32 bit) and clamp before a value is narrowed to int8 or int16,
+ * so no intermediate value can overflow. The limits are symmetric
+ * (+/-limit) so negation never overflows either.
+ *
+ * Change list:
+ *   2026-12-11 Copilot App: first version.
+ */
+#ifndef CWONN_SATMATH_CWH
+#define CWONN_SATMATH_CWH
+
+const int WEIGHT_MAX = 127;
+const int ACC_MAX = 32767;
+
+namespace sat {
+    int clamp(int v, int lo, int hi);
+    int add(int a, int b, int limit);
+    int8 add_weight(int8 w, int delta, int limit);
+    int16 add_acc(int16 a, int delta, int limit);
+    int toward_zero(int v, int amount);
+    int abs_int(int v);
+}
+#endif

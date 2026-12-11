@@ -1,0 +1,35 @@
+/*
+ * topo.cwh - topology builders and initialization.
+ *
+ * Author:  Copilot App
+ * Date:    2026-12-11
+ * Related: topo.cwo, net.cwh, docs/spec.md sections 3 and 4.
+ *
+ * Builds a Net from a Spec and a seed: flat grid (cell index is
+ * col * rows + row), tapered layers (cells numbered layer by layer), a
+ * pool of weakly connected spare cells, optional random shortcuts, and a
+ * small hand-wired AND network used as the validation case. Forward edges
+ * get weights fwdLo..fwdHi, all other edges othLo..othHi, every threshold
+ * is thrBase. The same Spec and seed always give the same Net.
+ *
+ * Change list:
+ *   2026-12-11 Copilot App: first version.
+ */
+#ifndef CWONN_TOPO_CWH
+#define CWONN_TOPO_CWH
+#include "net.cwh"
+#include "rng.cwh"
+
+namespace topo {
+    Net build(Spec spec, uint32 seed);
+    Net build_flat(Spec spec, uint32 seed);
+    Net build_tapered(Spec spec, uint32 seed);
+    // Hand-wired AND (opcode 0): inputs -> four relay cells -> outputs.
+    Net hand_and(Spec spec);
+    // Layout helpers for display: column/layer and row/position of a cell
+    // (-1 for spare cells).
+    int column_of(Net net, int cell);
+    int row_of(Net net, int cell);
+    int grid_cells(Net net);
+}
+#endif

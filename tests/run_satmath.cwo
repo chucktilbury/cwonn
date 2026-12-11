@@ -1,0 +1,77 @@
+// Saturation limits: weights, thresholds and accumulators at their limits
+// never overflow (signed overflow would raise OverflowException).
+#include <cwo/io.cwh>
+#include "check.cwh"
+#include "satmath.cwh"
+#include "rng.cwh"
+#include "sim.cwh"
+#include "topo.cwh"
+#include "task.cwh"
+
+// A target fed by many sources of the same weight; returns the sum seen by
+// the target's accumulator after one step via firing against a threshold.
+int fires_with(int nSrc, int weight, int thr, int accLim) {
+    Spec sp = new Spec();
+    sp.accLimit = accLim;
+    Net net = new Net(sp, 1);
+    net.init_cells(nSrc + 1);
+    int[] cells = new int[nSrc];
+    for (int i = 0; i < nSrc; i = i + 1) {
+        net.kind[i] = (uint8)KIND_INPUT;
+        net.add_edge(i, nSrc, weight);
+        cells[i] = i;
+    }
+    net.thr[nSrc] = (int16)thr;
+    net.build_index();
+    Sim sim = new Sim(net);
+    sim.reset();
+    sim.inject(cells, nSrc);
+    return sim.step();
+}
+
+int main(String[] args) {
+    chk::int_eq("add_weight top", (int)sat::add_weight((int8)127, 5, 127), 127);
+    chk::int_eq("add_weight bottom",
+        (int)sat::add_weight((int8)-127, -5, 127), -127);
+    chk::int_eq("add_weight huge",
+        (int)sat::add_weight((int8)100, 2000000000, 127), 127);
+    chk::int_eq("add_weight huge neg",
+        (int)sat::add_weight((int8)-100, -2000000000, 127), -127);
+    chk::int_eq("add_weight narrow limit",
+        (int)sat::add_weight((int8)6, 9, 7), 7);
+    chk::int_eq("add_acc top", (int)sat::add_acc((int16)32767, 32767, 32767),
+        32767);
+    chk::int_eq("add_acc bottom",
+        (int)sat::add_acc((int16)-32767, -32767, 32767), -32767);
+    chk::int_eq("add_acc mixed", (int)sat::add_acc((int16)30000, -100, 32767),
+        29900);
+    chk::int_eq("toward_zero pos", sat::toward_zero(3, 5), 0);
+    chk::int_eq("toward_zero neg", sat::toward_zero(-3, 1), -2);
+
+    // 300 sources of weight +127 would sum to 38100 > int16 max.
+    chk::int_eq("sat high fires thr 32766", fires_with(300, 127, 32766, 32767),
+        1);
+    chk::int_eq("sat high not above thr 32767",
+        fires_with(300, 127, 32767, 32767), 0);
+    chk::int_eq("sat low never fires", fires_with(300, -127, -32767, 32767), 0);
+    chk::int_eq("sat low fires above thr -32768",
+        fires_with(300, -127, -32768, 32767), 1);
+    chk::int_eq("narrow acc limit", fires_with(10, 100, 500, 500), 0);
+    chk::int_eq("narrow acc limit below", fires_with(10, 100, 499, 500), 1);
+
+    // Drive every weight of a grid to +/-127 and thresholds to extremes.
+    Rng rng = new Rng(7);
+    Net net = topo::build_flat(new Spec(), 7);
+    for (int e = 0; e < net.nEdges; e = e + 1) {
+        net.w[e] = (int8)(rng.one_in(2) ? 127 : -127);
+    }
+    for (int c = 0; c < net.nCells; c = c + 1) {
+        int m = rng.below(3);
+        net.thr[c] = (int16)(m == 0 ? -32768 : (m == 1 ? 32767 : 0));
+    }
+    Sim sim = new Sim(net);
+    Cases cs = task::all_ops();
+    int s = task::score(sim, cs, 100, null);
+    chk::is_true("extreme network ran", s >= 0 && s <= 16);
+    return chk::finish();
+}

@@ -1,0 +1,37 @@
+/*
+ * check.cwo - implementation of check.cwh.
+ *
+ * Author:  Copilot App
+ * Date:    2026-12-11
+ * Related: check.cwh.
+ *
+ * Change list:
+ *   2026-12-11 Copilot App: first version.
+ */
+#include <cwo/io.cwh>
+#include "check.cwh"
+
+void chk::int_eq(String what, int got, int want) {
+    Check.checks = Check.checks + 1;
+    if (got != want) {
+        eprintln(f"FAIL {what}: got {got}, want {want}");
+        Check.fails = Check.fails + 1;
+    }
+}
+
+void chk::is_true(String what, bool cond) {
+    Check.checks = Check.checks + 1;
+    if (!cond) {
+        eprintln(f"FAIL {what}");
+        Check.fails = Check.fails + 1;
+    }
+}
+
+int chk::finish() {
+    if (Check.fails == 0) {
+        println(f"ok ({Check.checks} checks)");
+    } else {
+        println(f"{Check.fails} of {Check.checks} checks FAILED");
+    }
+    return Check.fails;
+}

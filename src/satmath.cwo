@@ -1,0 +1,55 @@
+/*
+ * satmath.cwo - implementation of satmath.cwh.
+ *
+ * Author:  Copilot App
+ * Date:    2026-12-11
+ * Related: satmath.cwh.
+ *
+ * Change list:
+ *   2026-12-11 Copilot App: first version.
+ */
+#include "satmath.cwh"
+
+// Limit v to the range lo..hi.
+int sat::clamp(int v, int lo, int hi) {
+    if (v < lo) {
+        return lo;
+    }
+    if (v > hi) {
+        return hi;
+    }
+    return v;
+}
+
+// a + b limited to +/-limit. a and b must be within int16 range, so
+// the int sum cannot overflow.
+int sat::add(int a, int b, int limit) {
+    return clamp(a + b, -limit, limit);
+}
+
+// Weight w plus delta, saturated at +/-limit (limit <= WEIGHT_MAX).
+int8 sat::add_weight(int8 w, int delta, int limit) {
+    int d = clamp(delta, -ACC_MAX, ACC_MAX);
+    return (int8)clamp((int)w + d, -limit, limit);
+}
+
+// Accumulator a plus delta, saturated at +/-limit (limit <= ACC_MAX).
+int16 sat::add_acc(int16 a, int delta, int limit) {
+    int d = clamp(delta, -ACC_MAX, ACC_MAX);
+    return (int16)clamp((int)a + d, -limit, limit);
+}
+
+// Move v by amount toward zero without crossing it.
+int sat::toward_zero(int v, int amount) {
+    if (v > 0) {
+        return v > amount ? v - amount : 0;
+    }
+    if (v < 0) {
+        return v < -amount ? v + amount : 0;
+    }
+    return 0;
+}
+
+int sat::abs_int(int v) {
+    return v < 0 ? -v : v;
+}

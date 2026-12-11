@@ -1,0 +1,47 @@
+/*
+ * rng.cwo - implementation of rng.cwh.
+ *
+ * Author:  Copilot App
+ * Date:    2026-12-11
+ * Related: rng.cwh.
+ *
+ * Change list:
+ *   2026-12-11 Copilot App: first version.
+ */
+#include "rng.cwh"
+
+Rng::Rng(uint32 seed) {
+    this.seed(seed);
+}
+
+void Rng::seed(uint32 s) {
+    this.state = s;
+    if (s == 0) {
+        this.state = 2463534242;
+    }
+}
+
+// One xorshift32 step (13, 17, 5); unsigned arithmetic wraps by design.
+uint32 Rng::next() {
+    uint32 x = this.state;
+    x = x ^ (x << 13);
+    x = x ^ (x >> 17);
+    x = x ^ (x << 5);
+    this.state = x;
+    return x;
+}
+
+int Rng::below(int n) {
+    if (n <= 1) {
+        return 0;
+    }
+    return (int)(this.next() % (uint32)n);
+}
+
+int Rng::range(int lo, int hi) {
+    return lo + this.below(hi - lo + 1);
+}
+
+bool Rng::one_in(int n) {
+    return this.below(n) == 0;
+}

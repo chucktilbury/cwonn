@@ -1,0 +1,58 @@
+/*
+ * task.cwh - logic task generator and dual-rail encoding.
+ *
+ * Author:  Copilot App
+ * Date:    2026-12-11
+ * Related: task.cwo, sim.cwh, learn.cwh, docs/spec.md sections 2 and 6.
+ *
+ * Operands A and B are single bits, the opcode is two bits; every bit is
+ * dual-rail (one cell for 0, one for 1), so exactly four of the eight
+ * input cells fire per case. Input cell order: A0 A1 B0 B1 OP1_0 OP1_1
+ * OP0_0 OP0_1. The opcode value is 2 * op1 + op0. NOT ignores B, but its
+ * cases still enumerate both B values (16 cases over all operations).
+ *
+ * Change list:
+ *   2026-12-11 Copilot App: first version.
+ */
+#ifndef CWONN_TASK_CWH
+#define CWONN_TASK_CWH
+#include <cwo/str.cwh>
+#include "sim.cwh"
+
+enum Op {
+    OP_AND = 0,
+    OP_OR = 1,
+    OP_XOR = 2,
+    OP_NOT = 3
+};
+
+class Cases {
+public:
+    int n;
+    int[] a;
+    int[] b;
+    int[] op;
+    int[] expect;
+
+    Cases();
+    void add(int a, int b, int op);
+    void append(Cases other);
+}
+
+namespace task {
+    int expected(int op, int a, int b);
+    // Write the four firing input cells of a case to cells; returns 4.
+    int encode(Net net, int a, int b, int op, int[] cells);
+    // The 4 exhaustive cases of one operation.
+    Cases exhaustive(int op);
+    // The 16 cases of all four operations.
+    Cases all_ops();
+    String op_name(int op);
+    // -1 when the name is unknown.
+    int parse_op(String name);
+    // Run every case; returns the number of correct output bits. A case
+    // without a valid output scores 0. If perCase is not null it receives
+    // the result bit (or -1) of each case.
+    int score(Sim sim, Cases cs, int budget, int[] perCase);
+}
+#endif

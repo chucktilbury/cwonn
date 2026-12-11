@@ -1,0 +1,95 @@
+/*
+ * net.cwh - the engram network: cells and edges in structure-of-arrays form.
+ *
+ * Author:  Copilot App
+ * Date:    2026-12-11
+ * Related: net.cwo, topo.cwh (builders), sim.cwh (dynamics), netfile.cwh.
+ *
+ * Net holds everything that is stored in the network file and changed by
+ * learning: thresholds (int16), edge weights (int8) and plasticity
+ * (uint8, 0..15), plus the topology as data. The state that changes inside
+ * a trial (active, refractory counter, accumulator) is in Sim, so a Net is
+ * constant while a trial runs. Edges are kept sorted by receiver, as on the
+ * MCU; an index by source drives the event-queue propagation.
+ *
+ * Change list:
+ *   2026-12-11 Copilot App: first version.
+ */
+#ifndef CWONN_NET_CWH
+#define CWONN_NET_CWH
+#include <cwo/str.cwh>
+#include "satmath.cwh"
+
+enum CellKind {
+    KIND_NORMAL = 0,
+    KIND_INPUT = 1,
+    KIND_OUTPUT = 2,
+    KIND_SPARE = 3
+};
+
+enum TopoKind {
+    TOPO_FLAT = 0,
+    TOPO_TAPERED = 1
+};
+
+const int PLAST_MAX = 15;
+const int NUM_INPUTS = 8;
+const int NUM_OUTPUTS = 2;
+
+// All parameters that define how a network was built and how it runs.
+class Spec {
+public:
+    int topoKind;
+    int rows;
+    int cols;
+    int radius;     // forward window half width (flat grid)
+    int window;     // forward window size (tapered)
+    int hex;        // 1: hex-like offset window
+    int lateral;    // extra non-forward edges per cell (0..3)
+    int shortcuts;  // random long-range edges
+    int spare;      // spare cells for recruitment
+    int[] layers;   // tapered layer sizes
+    int refractory; // N
+    int period;     // K
+    int weightLimit;
+    int accLimit;
+    int fwdLo;
+    int fwdHi;
+    int othLo;
+    int othHi;
+    int thrBase;
+
+    Spec();
+    Spec copy();
+}
+
+class Net {
+public:
+    uint32 seed;
+    Spec spec;
+    int nCells;
+    uint8[] kind;
+    int16[] thr;
+    int[] inCells;      // NUM_INPUTS: A0 A1 B0 B1 OP1_0 OP1_1 OP0_0 OP0_1
+    int[] outCells;     // NUM_OUTPUTS: rail 0, rail 1
+    int nEdges;
+    int[] esrc;
+    int[] edst;
+    int8[] w;
+    uint8[] plast;
+    uint8[] used;       // edge carried a pulse since the last decay pass
+    int[] inStart;      // edges of receiver c: inStart[c]..inStart[c+1]-1
+    int[] outStart;     // outEdges of source c: outStart[c]..outStart[c+1]-1
+    int[] outEdges;
+
+    Net(Spec s, uint32 seed);
+    void init_cells(int n);
+    void add_edge(int src, int dst, int weight);
+    bool has_edge(int src, int dst);
+    void build_index();
+    int fan_in(int cell);
+    // Empty when a and b hold the same data, else the first difference.
+    String diff(Net other);
+    String summary();
+}
+#endif

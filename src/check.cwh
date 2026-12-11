@@ -1,0 +1,31 @@
+/*
+ * check.cwh - tiny assertion helper shared by the test programs.
+ *
+ * Author:  Copilot App
+ * Date:    2026-12-11
+ * Related: check.cwo, tests/run_*.cwo.
+ *
+ * Each test is a program with its own main (docs/guide/08). It calls
+ * chk::int_eq / chk::is_true and returns chk::finish() from main, which
+ * prints "ok" or the failure count and gives the exit status.
+ *
+ * Change list:
+ *   2026-12-11 Copilot App: first version.
+ */
+#ifndef CWONN_CHECK_CWH
+#define CWONN_CHECK_CWH
+#include <cwo/str.cwh>
+
+class Check {
+public:
+    static int fails;
+    static int checks;
+}
+
+namespace chk {
+    void int_eq(String what, int got, int want);
+    void is_true(String what, bool cond);
+    // Print the summary; returns the process exit status.
+    int finish();
+}
+#endif
